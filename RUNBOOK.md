@@ -62,6 +62,7 @@ npm run docker:down
 docker run -d --name marketing-saas-db-empty -p 5432:5432 \
   -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=marketing_saas \
   postgres:15-alpine
+until docker exec marketing-saas-db-empty pg_isready -U postgres; do sleep 1; done
 make -C api-go migrate-up      # needs the golang-migrate CLI
 ```
 
@@ -72,12 +73,17 @@ make -C api-go migrate-up      # needs the golang-migrate CLI
 | api-go | `curl -fsS http://localhost:8080/health` | `{"status":"ok"}` |
 | api-python | `curl -fsS http://localhost:8081/health` | `{"status":"ok","service":"python-api"}` |
 | web | `curl -fsS -o /dev/null -w '%{http_code}' http://localhost:3000/` | `200` |
-| db | `docker compose -f docker/docker-compose.dev.yml ps` | `db` shows `healthy` (`pg_isready`) |
+| db (`docker:up`) | `docker compose -f docker/docker-compose.dev.yml ps` | `db` shows `healthy` (`pg_isready`) |
+| db (empty, `docker run`) | `docker exec marketing-saas-db-empty pg_isready -U postgres` | `accepting connections` |
 
 ## Rollback
 
-1. Redeploy the previous container image or previous git tag/commit
-   (locally: `git checkout <previous-tag>`, then `npm run docker:full`).
+1. Roll back the app only and keep the existing database: redeploy the previous
+   container image or git tag/commit (locally: `git checkout <previous-tag>`,
+   then restart the apps with `npm run dev` against the same database).
+   Do not use `npm run docker:full` for this: its `db` service mounts the
+   volume at `/var/libgresql/data` (not Postgres's data folder), so it does not
+   keep the data and starts on a fresh, re-initialised database.
 2. Prefer rolling back the app only and leaving the schema in place (new
    migrations should stay backward-compatible). Undo a migration only when the
    old app cannot run on the new schema, and first:
