@@ -43,9 +43,26 @@ Root `package.json` scripts:
 Typical local flow:
 
 ```bash
-npm run docker:up              # database
-make -C api-go migrate-up      # apply Go migrations (needs the golang-migrate CLI)
-npm run dev                    # web + Go API + Python API
+npm ci && (cd web && npm ci)                       # JS dependencies
+python3 -m venv api-python/.venv && . api-python/.venv/bin/activate
+make -C api-python install                         # Python API dependencies (in the venv)
+npm run docker:up                                  # database (see note below)
+npm run dev                                        # web + Go API + Python API (venv active)
+```
+
+Database note: `npm run docker:up` initialises a **new** volume from
+`docker/migrations/*.sql` (its own schema plus seed data). That schema differs
+from `api-go/migrations`, so `make -C api-go migrate-up` on top of it fails
+(e.g. migration 001 indexes `campaigns.user_id`, which that schema lacks). To
+apply the Go migrations instead, start an empty Postgres without that init folder,
+then migrate:
+
+```bash
+npm run docker:down
+docker run -d --name marketing-saas-db-empty -p 5432:5432 \
+  -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=marketing_saas \
+  postgres:15-alpine
+make -C api-go migrate-up      # needs the golang-migrate CLI
 ```
 
 ## Health check
@@ -61,11 +78,18 @@ npm run dev                    # web + Go API + Python API
 
 1. Redeploy the previous container image or previous git tag/commit
    (locally: `git checkout <previous-tag>`, then `npm run docker:full`).
-2. Undo only the last Go migration, and only if it has a `.down.sql`:
+2. Prefer rolling back the app only and leaving the schema in place (new
+   migrations should stay backward-compatible). Undo a migration only when the
+   old app cannot run on the new schema, and first:
+   - read its `.down.sql`: many drop tables or columns and lose their data. For
+     example `016_campaigns_organization_id.down.sql` drops
+     `campaigns.organization_id`, losing every campaign's organization link;
+   - back up the database (`pg_dump -Fc "$DATABASE_URL" > before-rollback.dump`).
+
+   Then undo only the last one:
    `cd api-go && migrate -path migrations -database "$DATABASE_URL" down 1`.
    `make -C api-go migrate-down` reverts **all** migrations; do not use it on
    real data. `013_ppc_ads` and `014_sms_marketing` have no down file (one-way).
-   Keep new migrations backward-compatible.
 3. Re-run the health checks above; every one must return the expected result.
 
 ## Owner
