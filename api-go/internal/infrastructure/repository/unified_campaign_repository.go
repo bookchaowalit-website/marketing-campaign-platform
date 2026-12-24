@@ -70,35 +70,22 @@ func (r *unifiedCampaignRepository) GetByID(organizationID, id string) (*domain.
 }
 
 func (r *unifiedCampaignRepository) List(orgID, channel, status string, limit, offset int) ([]*domain.UnifiedCampaign, int, error) {
-	where := ` WHERE organization_id = $1`
-	args := []interface{}{orgID}
-	argIdx := 2
-
-	if channel != "" {
-		where += ` AND channel = $` + itoa(argIdx)
-		args = append(args, channel)
-		argIdx++
-	}
-	if status != "" {
-		where += ` AND status = $` + itoa(argIdx)
-		args = append(args, status)
-		argIdx++
-	}
-
 	var total int
-	if err := r.db.QueryRow(`SELECT COUNT(*) FROM unified_campaignes`+where, args...).Scan(&total); err != nil {
+	if err := r.db.QueryRow(`
+		SELECT COUNT(*) FROM unified_campaignes
+		WHERE organization_id = $1 AND ($2 = '' OR channel = $2) AND ($3 = '' OR status = $3)
+	`, orgID, channel, status).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 
-	query := `
+	rows, err := r.db.Query(`
 		SELECT id, organization_id, group_id, name, COALESCE(description, ''), channel_category, channel,
 			budget, spent, COALESCE(cost_per_acquisition, 0), COALESCE(return_on_ad_spend, 0), COALESCE(target_audience, ''), status, start_date, end_date,
 			timezone, COALESCE(utm_source, ''), COALESCE(owner_id::text, ''), COALESCE(created_by::text, ''), created_at, updated_at
-		FROM unified_campaignes` + where
-	query += ` ORDER BY created_at DESC LIMIT $` + itoa(argIdx) + ` OFFSET $` + itoa(argIdx+1)
-	args = append(args, limit, offset)
-
-	rows, err := r.db.Query(query, args...)
+		FROM unified_campaignes
+		WHERE organization_id = $1 AND ($2 = '' OR channel = $2) AND ($3 = '' OR status = $3)
+		ORDER BY created_at DESC LIMIT $4 OFFSET $5
+	`, orgID, channel, status, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}

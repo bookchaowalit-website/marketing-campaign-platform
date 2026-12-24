@@ -277,7 +277,7 @@ func (r *calendarEventRepository) Update(ctx context.Context, event *domain.Cale
 	var campaignID, endTime, channel, location, locationURL interface{}
 	if event.CampaignID != nil {
 		if err := tenant.RequireOwned(ctx, r.db, tenant.UnifiedCampaigns, event.OrganizationID, *event.CampaignID); err != nil {
-			return tenant.Affected(result, err)
+			return err
 		}
 		campaignID = *event.CampaignID
 	}

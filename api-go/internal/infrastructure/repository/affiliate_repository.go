@@ -65,22 +65,27 @@ func (r *affiliateRepository) Create(ctx context.Context, affiliate *domain.Affi
 
 // GetByID retrieves an affiliate by ID
 func (r *affiliateRepository) GetByID(ctx context.Context, organizationID, id string) (*domain.Affiliate, error) {
-	return r.getOne(ctx, "id = $1 AND organization_id = $2", id, organizationID)
-}
-
-// GetByIDForTracking retrieves the affiliate that a stored referral points at.
-func (r *affiliateRepository) GetByIDForTracking(ctx context.Context, id string) (*domain.Affiliate, error) {
-	return r.getOne(ctx, "id = $1", id)
-}
-
-func (r *affiliateRepository) getOne(ctx context.Context, condition string, args ...interface{}) (*domain.Affiliate, error) {
-	query := `
+	return r.getOne(ctx, `
 		SELECT id, user_id, organization_id, affiliate_code, status, commission_rate, commission_type,
 			fixed_commission_amount, total_clicks, total_signups, total_conversions, total_earnings,
 			total_paid, balance, minimum_payout, paypal_email, bank_name, bank_account, bank_routing,
 			tax_id, website, description, created_at, updated_at, approved_at, approved_by
-		FROM affiliates WHERE ` + condition
+		FROM affiliates WHERE id = $1 AND organization_id = $2
+	`, id, organizationID)
+}
 
+// GetByIDForTracking retrieves the affiliate that a stored referral points at.
+func (r *affiliateRepository) GetByIDForTracking(ctx context.Context, id string) (*domain.Affiliate, error) {
+	return r.getOne(ctx, `
+		SELECT id, user_id, organization_id, affiliate_code, status, commission_rate, commission_type,
+			fixed_commission_amount, total_clicks, total_signups, total_conversions, total_earnings,
+			total_paid, balance, minimum_payout, paypal_email, bank_name, bank_account, bank_routing,
+			tax_id, website, description, created_at, updated_at, approved_at, approved_by
+		FROM affiliates WHERE id = $1
+	`, id)
+}
+
+func (r *affiliateRepository) getOne(ctx context.Context, query string, args ...interface{}) (*domain.Affiliate, error) {
 	affiliate := &domain.Affiliate{}
 	var approvedAt sql.NullTime
 	var approvedBy sql.NullString
