@@ -186,7 +186,7 @@ func (r *externalAffiliateOrderRepository) GetAllByAccountID(ctx context.Context
 }
 
 // GetRecentByUserID retrieves recent orders for a user
-func (r *externalAffiliateOrderRepository) GetRecentByUserID(ctx context.Context, userID string, limit int) ([]*domain.ExternalAffiliateOrder, error) {
+func (r *externalAffiliateOrderRepository) GetRecentByUserID(ctx context.Context, organizationID, userID string, limit int) ([]*domain.ExternalAffiliateOrder, error) {
 	query := `
 		SELECT o.id, o.account_id, o.product_id, o.platform, o.order_id, o.parent_order_id, o.order_status, o.order_date,
 			o.order_items, o.order_amount, o.product_amount, o.shipping_amount, o.discount_amount, o.currency,
@@ -194,12 +194,12 @@ func (r *externalAffiliateOrderRepository) GetRecentByUserID(ctx context.Context
 			o.traffic_source, o.utm_source, o.utm_medium, o.utm_campaign, o.synced_at, o.created_at, o.updated_at
 		FROM external_affiliate_orders o
 		JOIN external_affiliate_accounts a ON o.account_id = a.id
-		WHERE a.user_id = $1
+		WHERE a.user_id = $1 AND a.organization_id = $3
 		ORDER BY o.order_date DESC
 		LIMIT $2
 	`
 
-	rows, err := r.db.QueryContext(ctx, query, userID, limit)
+	rows, err := r.db.QueryContext(ctx, query, userID, limit, organizationID)
 	if err != nil {
 		return nil, err
 	}

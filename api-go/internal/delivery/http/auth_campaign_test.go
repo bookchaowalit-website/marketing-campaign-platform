@@ -51,6 +51,14 @@ func (r *memoryUsers) GetByID(id string) (*domain.User, error) {
 	}
 	return &user, nil
 }
+func (r *memoryUsers) GetOrganizationID(_ context.Context, userID string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.users[userID]; !ok {
+		return "", domain.ErrNoOrganization
+	}
+	return "org-of-" + userID, nil
+}
 func (r *memoryUsers) GetByEmail(email string) (*domain.User, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -301,6 +309,9 @@ func TestLoginAndAuthenticatedCampaignCreate(t *testing.T) {
 	saved := api.campaigns.campaigns[campaign.ID]
 	if saved.Name != "Autumn launch" || saved.Type != "Email" || saved.Budget != 1250.5 || saved.Status != "draft" || saved.Spent != 0 {
 		t.Fatal("persisted campaign does not match input/default state")
+	}
+	if saved.OrganizationID != "org-of-"+registered.User.ID {
+		t.Fatal("campaign was not stored in the caller's organization")
 	}
 	if saved.StartDate.Format("2006-01-02") != "2026-11-01" || saved.CreatedAt.IsZero() || saved.UpdatedAt.Before(saved.CreatedAt) {
 		t.Fatal("campaign dates were not initialized")

@@ -1,6 +1,8 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials
 from typing import Dict, Any, List
 import grpc
+from app.core.auth import security
 from app.core.config import settings
 
 # Import protobuf messages (generated from .proto files)
@@ -15,6 +17,11 @@ _channel = None
 _campaign_stub = None
 _analytics_stub = None
 _competitor_stub = None
+
+
+def get_call_metadata(credentials: HTTPAuthorizationCredentials = Depends(security)) -> list:
+    """Pass the caller's token on, so the Go service limits the answer to their organization"""
+    return [("authorization", f"Bearer {credentials.credentials}")]
 
 
 def get_grpc_channel():
@@ -64,12 +71,13 @@ async def get_grpc_status():
 
 
 @router.post("/campaigns/sync")
-async def sync_campaigns_from_grpc():
+async def sync_campaigns_from_grpc(metadata: list = Depends(get_call_metadata)):
     """Sync campaign data from Go service via gRPC"""
     try:
         stub = get_campaign_stub()
         response = stub.ListCampaigns(
-            campaign_pb2.ListCampaignsRequest(limit=100, offset=0)
+            campaign_pb2.ListCampaignsRequest(limit=100, offset=0),
+            metadata=metadata,
         )
         
         campaigns = []
@@ -94,12 +102,13 @@ async def sync_campaigns_from_grpc():
 
 
 @router.get("/analytics/stream")
-async def stream_analytics():
+async def stream_analytics(metadata: list = Depends(get_call_metadata)):
     """Stream real-time analytics from Go service"""
     try:
         stub = get_analytics_stub()
         response = stub.GetDashboard(
-            analytics_pb2.GetDashboardRequest(period="7d")
+            analytics_pb2.GetDashboardRequest(period="7d"),
+            metadata=metadata,
         )
         
         return {
@@ -118,12 +127,13 @@ async def stream_analytics():
 
 
 @router.get("/campaigns/{campaign_id}")
-async def get_campaign_from_grpc(campaign_id: str):
+async def get_campaign_from_grpc(campaign_id: str, metadata: list = Depends(get_call_metadata)):
     """Get campaign data from Go service via gRPC"""
     try:
         stub = get_campaign_stub()
         response = stub.GetCampaign(
-            campaign_pb2.GetCampaignRequest(id=campaign_id)
+            campaign_pb2.GetCampaignRequest(id=campaign_id),
+            metadata=metadata,
         )
         
         return {
@@ -137,17 +147,22 @@ async def get_campaign_from_grpc(campaign_id: str):
             "clicks": response.clicks,
             "conversions": response.conversions,
         }
+    except grpc.RpcError as e:
+        if e.code() == grpc.StatusCode.NOT_FOUND:
+            raise HTTPException(status_code=404, detail="Campaign not found")
+        raise HTTPException(status_code=500, detail=f"gRPC campaign fetch failed: {str(e)}")
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"gRPC campaign fetch failed: {str(e)}")
 
 
 @router.get("/competitors/{competitor_id}")
-async def get_competitor_from_grpc(competitor_id: str):
+async def get_competitor_from_grpc(competitor_id: str, metadata: list = Depends(get_call_metadata)):
     """Get competitor data from Go service via gRPC"""
     try:
         stub = get_competitor_stub()
         response = stub.GetCompetitor(
-            competitor_pb2.GetCompetitorRequest(id=competitor_id)
+            competitor_pb2.GetCompetitorRequest(id=competitor_id),
+            metadata=metadata,
         )
         
         return {

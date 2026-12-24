@@ -25,8 +25,8 @@ func (s *CampaignService) CreateCampaign(ctx context.Context, campaign *domain.C
 }
 
 // GetCampaign retrieves a campaign by ID
-func (s *CampaignService) GetCampaign(ctx context.Context, id string) (*domain.Campaign, error) {
-	return s.repo.GetByID(ctx, id)
+func (s *CampaignService) GetCampaign(ctx context.Context, organizationID, id string) (*domain.Campaign, error) {
+	return s.repo.GetByID(ctx, organizationID, id)
 }
 
 // GetAllCampaigns retrieves all campaigns for an organization with pagination
@@ -41,8 +41,8 @@ func (s *CampaignService) UpdateCampaign(ctx context.Context, campaign *domain.C
 }
 
 // DeleteCampaign deletes a campaign
-func (s *CampaignService) DeleteCampaign(ctx context.Context, id string) error {
-	return s.repo.Delete(ctx, id)
+func (s *CampaignService) DeleteCampaign(ctx context.Context, organizationID, id string) error {
+	return s.repo.Delete(ctx, organizationID, id)
 }
 
 // GetActiveCampaigns retrieves all active campaigns for an organization
@@ -51,8 +51,8 @@ func (s *CampaignService) GetActiveCampaigns(ctx context.Context, organizationID
 }
 
 // PauseCampaign pauses an active campaign
-func (s *CampaignService) PauseCampaign(ctx context.Context, id string) error {
-	campaign, err := s.repo.GetByID(ctx, id)
+func (s *CampaignService) PauseCampaign(ctx context.Context, organizationID, id string) error {
+	campaign, err := s.repo.GetByID(ctx, organizationID, id)
 	if err != nil {
 		return err
 	}
@@ -62,8 +62,8 @@ func (s *CampaignService) PauseCampaign(ctx context.Context, id string) error {
 }
 
 // ActivateCampaign activates a paused campaign
-func (s *CampaignService) ActivateCampaign(ctx context.Context, id string) error {
-	campaign, err := s.repo.GetByID(ctx, id)
+func (s *CampaignService) ActivateCampaign(ctx context.Context, organizationID, id string) error {
+	campaign, err := s.repo.GetByID(ctx, organizationID, id)
 	if err != nil {
 		return err
 	}

@@ -41,8 +41,6 @@ func (h *ABTestHandler) CreateABTest(c *gin.Context) {
 		return
 	}
 
-	userID, _ := c.Get("user_id")
-
 	startDate, err := time.Parse("2006-01-02", req.StartDate)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid start_date format, use YYYY-MM-DD"})
@@ -51,7 +49,8 @@ func (h *ABTestHandler) CreateABTest(c *gin.Context) {
 
 	test := &domain.ABTest{
 		ID:          uuid.New().String(),
-		UserID:      userID.(string),
+		UserID:      c.GetString("user_id"),
+		OrganizationID: organizationID(c),
 		CampaignID:  req.CampaignID,
 		Name:        req.Name,
 		Variant:     req.Variant,
@@ -62,7 +61,7 @@ func (h *ABTestHandler) CreateABTest(c *gin.Context) {
 	}
 
 	if err := h.service.CreateABTest(c.Request.Context(), test); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "Campaign not found")
 		return
 	}
 
@@ -72,17 +71,10 @@ func (h *ABTestHandler) CreateABTest(c *gin.Context) {
 // GetABTest handles GET /api/v1/ab-tests/:id
 func (h *ABTestHandler) GetABTest(c *gin.Context) {
 	id := c.Param("id")
-	userID, _ := c.Get("user_id")
 
-	test, err := h.service.GetABTest(c.Request.Context(), id)
+	test, err := h.service.GetABTest(c.Request.Context(), organizationID(c), id)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "A/B test not found"})
-		return
-	}
-
-	// Validate ownership
-	if test.UserID != userID.(string) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
+		respondError(c, err, "A/B test not found")
 		return
 	}
 
@@ -91,7 +83,6 @@ func (h *ABTestHandler) GetABTest(c *gin.Context) {
 
 // GetAllABTests handles GET /api/v1/ab-tests
 func (h *ABTestHandler) GetAllABTests(c *gin.Context) {
-	userID, _ := c.Get("user_id")
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
 	status := c.Query("status")
@@ -100,9 +91,9 @@ func (h *ABTestHandler) GetAllABTests(c *gin.Context) {
 	var err error
 
 	if status != "" {
-		tests, err = h.service.GetByStatus(c.Request.Context(), userID.(string), status)
+		tests, err = h.service.GetByStatus(c.Request.Context(), organizationID(c), status)
 	} else {
-		tests, err = h.service.GetAllABTests(c.Request.Context(), userID.(string), limit, offset)
+		tests, err = h.service.GetAllABTests(c.Request.Context(), organizationID(c), limit, offset)
 	}
 
 	if err != nil {
@@ -116,17 +107,10 @@ func (h *ABTestHandler) GetAllABTests(c *gin.Context) {
 // UpdateABTest handles PUT /api/v1/ab-tests/:id
 func (h *ABTestHandler) UpdateABTest(c *gin.Context) {
 	id := c.Param("id")
-	userID, _ := c.Get("user_id")
 
-	test, err := h.service.GetABTest(c.Request.Context(), id)
+	test, err := h.service.GetABTest(c.Request.Context(), organizationID(c), id)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "A/B test not found"})
-		return
-	}
-
-	// Validate ownership
-	if test.UserID != userID.(string) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
+		respondError(c, err, "A/B test not found")
 		return
 	}
 
@@ -152,7 +136,7 @@ func (h *ABTestHandler) UpdateABTest(c *gin.Context) {
 	}
 
 	if err := h.service.UpdateABTest(c.Request.Context(), test); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "A/B test not found")
 		return
 	}
 
@@ -162,22 +146,15 @@ func (h *ABTestHandler) UpdateABTest(c *gin.Context) {
 // DeleteABTest handles DELETE /api/v1/ab-tests/:id
 func (h *ABTestHandler) DeleteABTest(c *gin.Context) {
 	id := c.Param("id")
-	userID, _ := c.Get("user_id")
 
-	test, err := h.service.GetABTest(c.Request.Context(), id)
+	test, err := h.service.GetABTest(c.Request.Context(), organizationID(c), id)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "A/B test not found"})
+		respondError(c, err, "A/B test not found")
 		return
 	}
 
-	// Validate ownership
-	if test.UserID != userID.(string) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
-		return
-	}
-
-	if err := h.service.DeleteABTest(c.Request.Context(), id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	if err := h.service.DeleteABTest(c.Request.Context(), organizationID(c), id); err != nil {
+		respondError(c, err, "A/B test not found")
 		return
 	}
 
@@ -187,17 +164,10 @@ func (h *ABTestHandler) DeleteABTest(c *gin.Context) {
 // StartABTest handles POST /api/v1/ab-tests/:id/start
 func (h *ABTestHandler) StartABTest(c *gin.Context) {
 	id := c.Param("id")
-	userID, _ := c.Get("user_id")
 
-	test, err := h.service.GetABTest(c.Request.Context(), id)
+	test, err := h.service.GetABTest(c.Request.Context(), organizationID(c), id)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "A/B test not found"})
-		return
-	}
-
-	// Validate ownership
-	if test.UserID != userID.(string) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
+		respondError(c, err, "A/B test not found")
 		return
 	}
 
@@ -205,7 +175,7 @@ func (h *ABTestHandler) StartABTest(c *gin.Context) {
 	test.StartDate = time.Now()
 
 	if err := h.service.UpdateABTest(c.Request.Context(), test); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "A/B test not found")
 		return
 	}
 
@@ -215,17 +185,10 @@ func (h *ABTestHandler) StartABTest(c *gin.Context) {
 // StopABTest handles POST /api/v1/ab-tests/:id/stop
 func (h *ABTestHandler) StopABTest(c *gin.Context) {
 	id := c.Param("id")
-	userID, _ := c.Get("user_id")
 
-	test, err := h.service.GetABTest(c.Request.Context(), id)
+	test, err := h.service.GetABTest(c.Request.Context(), organizationID(c), id)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "A/B test not found"})
-		return
-	}
-
-	// Validate ownership
-	if test.UserID != userID.(string) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "Access denied"})
+		respondError(c, err, "A/B test not found")
 		return
 	}
 
@@ -234,7 +197,7 @@ func (h *ABTestHandler) StopABTest(c *gin.Context) {
 	test.EndDate = &now
 
 	if err := h.service.UpdateABTest(c.Request.Context(), test); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "A/B test not found")
 		return
 	}
 

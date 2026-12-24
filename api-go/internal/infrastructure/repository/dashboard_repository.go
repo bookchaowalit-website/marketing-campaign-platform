@@ -19,15 +19,8 @@ func NewDashboardRepository(db *sql.DB) domain.DashboardRepository {
 	}
 }
 
-// Default organization ID for demo purposes
-const defaultOrganizationID = "00000000-0000-0000-0000-000000000001"
-
 // GetOverview retrieves the dashboard overview for an organization
 func (r *dashboardRepository) GetOverview(ctx context.Context, organizationID string) (*domain.Dashboard, error) {
-	if organizationID == "" {
-		organizationID = defaultOrganizationID
-	}
-
 	// Get campaign statistics for organization
 	var totalCampaigns, activeCampaigns int64
 	var totalSpend, totalRevenue float64

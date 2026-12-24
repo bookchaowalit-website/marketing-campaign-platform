@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/infrastructure/tenant"
+	"github.com/lib/pq"
 )
 
 type calendarEventRepository struct {
@@ -31,6 +33,9 @@ func (r *calendarEventRepository) Create(ctx context.Context, event *domain.Cale
 
 	var campaignID, endTime, channel, location, locationURL, createdBy interface{}
 	if event.CampaignID != nil {
+		if err := tenant.RequireOwned(ctx, r.db, tenant.UnifiedCampaigns, event.OrganizationID, *event.CampaignID); err != nil {
+			return err
+		}
 		campaignID = *event.CampaignID
 	}
 	if event.EndTime != nil {
@@ -72,8 +77,8 @@ func (r *calendarEventRepository) Create(ctx context.Context, event *domain.Cale
 		event.Status,
 		location,
 		locationURL,
-		event.Attendees,
-		event.Tags,
+		pq.Array(event.Attendees),
+		pq.Array(event.Tags),
 		reminders,
 		recurrence,
 		createdBy,
@@ -83,19 +88,20 @@ func (r *calendarEventRepository) Create(ctx context.Context, event *domain.Cale
 	return err
 }
 
-func (r *calendarEventRepository) GetByID(ctx context.Context, id string) (*domain.CalendarEvent, error) {
+func (r *calendarEventRepository) GetByID(ctx context.Context, organizationID, id string) (*domain.CalendarEvent, error) {
 	query := `
-		SELECT id, organization_id, campaign_id, event_type, title, description,
+		SELECT id, organization_id, campaign_id, event_type, title, COALESCE(description, ''),
 			start_time, end_time, all_day, color, channel, status, location, location_url, attendees, tags,
 			reminders, recurrence, created_by, created_at, updated_at
 		FROM marketing_calendar
-		WHERE id = $1
+		WHERE id = $1 AND organization_id = $2
 	`
 	event := &domain.CalendarEvent{}
-	var campaignID, endTime, channel, location, locationURL, createdBy sql.NullString
+	var endTime sql.NullTime
+	var campaignID, channel, location, locationURL, createdBy sql.NullString
 	var reminders, recurrence sql.NullString
 
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
+	err := r.db.QueryRowContext(ctx, query, id, organizationID).Scan(
 		&event.ID,
 		&event.OrganizationID,
 		&campaignID,
@@ -110,8 +116,8 @@ func (r *calendarEventRepository) GetByID(ctx context.Context, id string) (*doma
 		&event.Status,
 		&location,
 		&locationURL,
-		&event.Attendees,
-		&event.Tags,
+		pq.Array(&event.Attendees),
+		pq.Array(&event.Tags),
 		&reminders,
 		&recurrence,
 		&createdBy,
@@ -119,14 +125,13 @@ func (r *calendarEventRepository) GetByID(ctx context.Context, id string) (*doma
 		&event.UpdatedAt,
 	)
 	if err != nil {
-		return nil, err
+		return nil, tenant.NotFound(err)
 	}
 	if campaignID.Valid {
 		event.CampaignID = &campaignID.String
 	}
 	if endTime.Valid {
-		t, _ := time.Parse(time.RFC3339, endTime.String)
-		event.EndTime = &t
+		event.EndTime = &endTime.Time
 	}
 	if channel.Valid {
 		event.Channel = &channel.String
@@ -151,7 +156,7 @@ func (r *calendarEventRepository) GetByID(ctx context.Context, id string) (*doma
 
 func (r *calendarEventRepository) List(ctx context.Context, organizationID string, start, end *time.Time, channel, eventType, status *string, limit, offset int) ([]*domain.CalendarEvent, error) {
 	query := `
-		SELECT id, organization_id, campaign_id, event_type, title, description,
+		SELECT id, organization_id, campaign_id, event_type, title, COALESCE(description, ''),
 			start_time, end_time, all_day, color, channel, status, location, location_url, attendees, tags,
 			reminders, recurrence, created_by, created_at, updated_at
 		FROM marketing_calendar
@@ -199,7 +204,8 @@ func (r *calendarEventRepository) List(ctx context.Context, organizationID strin
 	events := make([]*domain.CalendarEvent, 0)
 	for rows.Next() {
 		e := &domain.CalendarEvent{}
-		var campaignID, endTime, ch, location, locationURL, createdBy sql.NullString
+		var endTime sql.NullTime
+		var campaignID, ch, location, locationURL, createdBy sql.NullString
 		var reminders, recurrence sql.NullString
 
 		err := rows.Scan(
@@ -217,8 +223,8 @@ func (r *calendarEventRepository) List(ctx context.Context, organizationID strin
 			&e.Status,
 			&location,
 			&locationURL,
-			&e.Attendees,
-			&e.Tags,
+			pq.Array(&e.Attendees),
+			pq.Array(&e.Tags),
 			&reminders,
 			&recurrence,
 			&createdBy,
@@ -232,8 +238,7 @@ func (r *calendarEventRepository) List(ctx context.Context, organizationID strin
 			e.CampaignID = &campaignID.String
 		}
 		if endTime.Valid {
-			t, _ := time.Parse(time.RFC3339, endTime.String)
-			e.EndTime = &t
+			e.EndTime = &endTime.Time
 		}
 		if ch.Valid {
 			e.Channel = &ch.String
@@ -265,12 +270,15 @@ func (r *calendarEventRepository) Update(ctx context.Context, event *domain.Cale
 			start_time = $6, end_time = $7, all_day = $8, color = $9, channel = $10,
 			status = $11, location = $12, location_url = $13, attendees = $14, tags = $15,
 			reminders = $16, recurrence = $17, updated_at = $18
-		WHERE id = $1
+		WHERE id = $1 AND organization_id = $19
 	`
 	event.UpdatedAt = time.Now()
 
 	var campaignID, endTime, channel, location, locationURL interface{}
 	if event.CampaignID != nil {
+		if err := tenant.RequireOwned(ctx, r.db, tenant.UnifiedCampaigns, event.OrganizationID, *event.CampaignID); err != nil {
+			return tenant.Affected(result, err)
+		}
 		campaignID = *event.CampaignID
 	}
 	if event.EndTime != nil {
@@ -294,7 +302,7 @@ func (r *calendarEventRepository) Update(ctx context.Context, event *domain.Cale
 		recurrence = string(event.Recurrence)
 	}
 
-	_, err := r.db.ExecContext(ctx, query,
+	result, err := r.db.ExecContext(ctx, query,
 		event.ID,
 		campaignID,
 		event.EventType,
@@ -308,18 +316,18 @@ func (r *calendarEventRepository) Update(ctx context.Context, event *domain.Cale
 		event.Status,
 		location,
 		locationURL,
-		event.Attendees,
-		event.Tags,
+		pq.Array(event.Attendees),
+		pq.Array(event.Tags),
 		reminders,
 		recurrence,
 		event.UpdatedAt,
+		event.OrganizationID,
 	)
-	return err
+	return tenant.Affected(result, err)
 }
 
-func (r *calendarEventRepository) Delete(ctx context.Context, id string) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM marketing_calendar WHERE id = $1`, id)
-	return err
+func (r *calendarEventRepository) Delete(ctx context.Context, organizationID, id string) error {
+	return tenant.Affected(r.db.ExecContext(ctx, `DELETE FROM marketing_calendar WHERE id = $1 AND organization_id = $2`, id, organizationID))
 }
 
 // ===========================
@@ -360,7 +368,7 @@ func (r *calendarViewRepository) Create(ctx context.Context, view *domain.Calend
 		view.Name,
 		view.ViewType,
 		filters,
-		view.Channels,
+		pq.Array(view.Channels),
 		view.IsDefault,
 		view.CreatedAt,
 	)
@@ -393,7 +401,7 @@ func (r *calendarViewRepository) List(ctx context.Context, organizationID string
 			&v.Name,
 			&v.ViewType,
 			&filters,
-			&v.Channels,
+			pq.Array(&v.Channels),
 			&v.IsDefault,
 			&v.CreatedAt,
 		)
@@ -430,7 +438,7 @@ func (r *calendarViewRepository) GetDefault(ctx context.Context, organizationID,
 		&v.Name,
 		&v.ViewType,
 		&filters,
-		&v.Channels,
+		pq.Array(&v.Channels),
 		&v.IsDefault,
 		&v.CreatedAt,
 	)

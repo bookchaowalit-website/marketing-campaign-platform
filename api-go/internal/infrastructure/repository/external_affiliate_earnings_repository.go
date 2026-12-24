@@ -88,18 +88,18 @@ func (r *externalAffiliateEarningsRepository) GetByDateRange(ctx context.Context
 }
 
 // GetByUserIDAndDateRange retrieves earnings within a date range for a user
-func (r *externalAffiliateEarningsRepository) GetByUserIDAndDateRange(ctx context.Context, userID string, start, end time.Time) ([]*domain.ExternalAffiliateEarnings, error) {
+func (r *externalAffiliateEarningsRepository) GetByUserIDAndDateRange(ctx context.Context, organizationID, userID string, start, end time.Time) ([]*domain.ExternalAffiliateEarnings, error) {
 	query := `
 		SELECT e.id, e.account_id, e.platform, e.date, e.gross_sales, e.net_sales, e.orders_count, e.items_sold,
 			e.commission_earned, e.commission_pending, e.commission_confirmed, e.clicks, e.impressions,
 			e.conversion_rate, e.epc, e.currency, e.created_at, e.updated_at
 		FROM external_affiliate_earnings e
 		JOIN external_affiliate_accounts a ON e.account_id = a.id
-		WHERE a.user_id = $1 AND e.date >= $2 AND e.date <= $3
+		WHERE a.user_id = $1 AND a.organization_id = $4 AND e.date >= $2 AND e.date <= $3
 		ORDER BY e.date DESC
 	`
 
-	rows, err := r.db.QueryContext(ctx, query, userID, start, end)
+	rows, err := r.db.QueryContext(ctx, query, userID, start, end, organizationID)
 	if err != nil {
 		return nil, err
 	}

@@ -14,7 +14,7 @@ type PlatformIntegration interface {
 
 	// Connection
 	Connect(ctx context.Context, req *domain.PlatformConnectionRequest) (*domain.ExternalAffiliateAccount, error)
-	Disconnect(ctx context.Context, accountID string) error
+	Disconnect(ctx context.Context, account *domain.ExternalAffiliateAccount) error
 	ValidateCredentials(ctx context.Context, account *domain.ExternalAffiliateAccount) error
 	RefreshTokens(ctx context.Context, account *domain.ExternalAffiliateAccount) error
 

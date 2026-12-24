@@ -57,7 +57,7 @@ var routeCases = map[string]routeCase{
 	"GET /api/v1/unified-campaigns/:id":          {path: "/unified-campaigns/{unified}"},
 	"POST /api/v1/unified-campaigns":             {body: map[string]any{"name": "New", "channel_category": "online", "channel": "email"}, refs: map[string]string{"group_id": "group"}, creates: "unified_campaignes"},
 	"PUT /api/v1/unified-campaigns/:id":          {path: "/unified-campaigns/{unified}", body: map[string]any{"name": "Renamed", "channel_category": "online", "channel": "email"}},
-	"DELETE /api/v1/unified-campaigns/:id":       {path: "/unified-campaigns/{unified}"},
+	"DELETE /api/v1/unified-campaigns/:id":       {path: "/unified-campaigns/{unified-unused}"},
 	"POST /api/v1/unified-campaigns/:id/submit":  {path: "/unified-campaigns/{unified}/submit"},
 	"POST /api/v1/unified-campaigns/:id/approve": {path: "/unified-campaigns/{unified}/approve"},
 	"POST /api/v1/unified-campaigns/:id/reject":  {path: "/unified-campaigns/{unified}/reject", body: map[string]any{"reason": "no"}},
@@ -213,7 +213,7 @@ func TestEveryRouteHasAnIsolationCase(t *testing.T) {
 		if publicRoutes[key] {
 			continue
 		}
-		path := regexp.MustCompile(`:[a-z]+`).ReplaceAllString(route.Path, uuid.NewString())
+		path := pathParameter.ReplaceAllString(route.Path, uuid.NewString())
 		if got := api.request(t, route.Method, path, "", nil).Code; got != http.StatusUnauthorized {
 			t.Errorf("%s without a token: got %d, want 401", key, got)
 		}
@@ -229,6 +229,8 @@ func TestEveryRouteHasAnIsolationCase(t *testing.T) {
 		}
 	}
 }
+
+var pathParameter = regexp.MustCompile(`:[a-z]+`)
 
 var placeholder = regexp.MustCompile(`\{([a-z0-9-]+)\}`)
 

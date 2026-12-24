@@ -40,8 +40,8 @@ func (s *SMSService) CreateList(ctx context.Context, l *domain.SMSList) error {
 	return s.listRepo.Create(l)
 }
 
-func (s *SMSService) GetList(ctx context.Context, id string) (*domain.SMSList, error) {
-	return s.listRepo.GetByID(id)
+func (s *SMSService) GetList(ctx context.Context, orgID, id string) (*domain.SMSList, error) {
+	return s.listRepo.GetByID(orgID, id)
 }
 
 func (s *SMSService) ListLists(ctx context.Context, orgID string) ([]*domain.SMSList, error) {
@@ -59,30 +59,30 @@ func (s *SMSService) AddSubscriber(ctx context.Context, sub *domain.SMSSubscribe
 	return s.subscriberRepo.Create(sub)
 }
 
-func (s *SMSService) GetSubscriber(ctx context.Context, id string) (*domain.SMSSubscriber, error) {
-	return s.subscriberRepo.GetByID(id)
+func (s *SMSService) GetSubscriber(ctx context.Context, orgID, id string) (*domain.SMSSubscriber, error) {
+	return s.subscriberRepo.GetByID(orgID, id)
 }
 
 func (s *SMSService) ListSubscribers(ctx context.Context, orgID, status string, limit, offset int) ([]*domain.SMSSubscriber, int, error) {
 	return s.subscriberRepo.ListByOrg(orgID, status, limit, offset)
 }
 
-func (s *SMSService) OptOutSubscriber(ctx context.Context, id, reason string) error {
-	sub, err := s.subscriberRepo.GetByID(id)
+func (s *SMSService) OptOutSubscriber(ctx context.Context, orgID, id, reason string) error {
+	sub, err := s.subscriberRepo.GetByID(orgID, id)
 	if err != nil {
 		return err
 	}
 
-	err = s.subscriberRepo.OptOut(id, reason)
+	err = s.subscriberRepo.OptOut(orgID, id, reason)
 	if err != nil {
 		return err
 	}
 
 	// Update list subscriber count
 	if sub.ListID != nil {
-		list, err := s.listRepo.GetByID(*sub.ListID)
+		list, err := s.listRepo.GetByID(orgID, *sub.ListID)
 		if err == nil && list.SubscriberCount > 0 {
-			s.listRepo.UpdateSubscriberCount(*sub.ListID, list.SubscriberCount-1)
+			s.listRepo.UpdateSubscriberCount(orgID, *sub.ListID, list.SubscriberCount-1)
 		}
 	}
 
@@ -98,16 +98,16 @@ func (s *SMSService) CreateCampaign(ctx context.Context, c *domain.SMSCampaign) 
 	return s.campaignRepo.Create(c)
 }
 
-func (s *SMSService) GetCampaign(ctx context.Context, id string) (*domain.SMSCampaign, error) {
-	return s.campaignRepo.GetByID(id)
+func (s *SMSService) GetCampaign(ctx context.Context, orgID, id string) (*domain.SMSCampaign, error) {
+	return s.campaignRepo.GetByID(orgID, id)
 }
 
 func (s *SMSService) ListCampaigns(ctx context.Context, orgID, status string, limit, offset int) ([]*domain.SMSCampaign, int, error) {
 	return s.campaignRepo.ListByOrg(orgID, status, limit, offset)
 }
 
-func (s *SMSService) SendCampaign(ctx context.Context, id string) error {
-	campaign, err := s.campaignRepo.GetByID(id)
+func (s *SMSService) SendCampaign(ctx context.Context, orgID, id string) error {
+	campaign, err := s.campaignRepo.GetByID(orgID, id)
 	if err != nil {
 		return err
 	}
@@ -117,7 +117,7 @@ func (s *SMSService) SendCampaign(ctx context.Context, id string) error {
 	}
 
 	// Update campaign status to sending
-	if err := s.campaignRepo.UpdateStatus(id, "sending"); err != nil {
+	if err := s.campaignRepo.UpdateStatus(orgID, id, "sending"); err != nil {
 		return err
 	}
 
@@ -126,14 +126,14 @@ func (s *SMSService) SendCampaign(ctx context.Context, id string) error {
 		return errors.New("campaign must have a list assigned")
 	}
 
-	subscribers, _, err := s.subscriberRepo.ListByList(*campaign.ListID, "active", 10000, 0)
+	subscribers, _, err := s.subscriberRepo.ListByList(orgID, *campaign.ListID, "active", 10000, 0)
 	if err != nil {
-		s.campaignRepo.UpdateStatus(id, "failed")
+		s.campaignRepo.UpdateStatus(orgID, id, "failed")
 		return err
 	}
 
 	if len(subscribers) == 0 {
-		s.campaignRepo.UpdateStatus(id, "failed")
+		s.campaignRepo.UpdateStatus(orgID, id, "failed")
 		return errors.New("no active subscribers in the list")
 	}
 
@@ -188,7 +188,7 @@ func (s *SMSService) SendCampaign(ctx context.Context, id string) error {
 	}
 
 	// Update campaign stats (repository computes and persists status itself)
-	if err := s.campaignRepo.UpdateSendStats(id, sentCount, deliveredCount, failedCount, totalCost); err != nil {
+	if err := s.campaignRepo.UpdateSendStats(orgID, id, sentCount, deliveredCount, failedCount, totalCost); err != nil {
 		return err
 	}
 

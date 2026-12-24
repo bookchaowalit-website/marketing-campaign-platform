@@ -233,6 +233,8 @@ func (api *isolationAPI) newTenant(t *testing.T, name string) *tenant {
 	add("ab-test", "ab_tests", row{"user_id": x.user, "campaign_id": campaign, "variant": "A", "status": "draft", "start_date": now})
 	group := add("group", "campaign_groups", row{"objective": "awareness"})
 	unified := add("unified", "unified_campaignes", row{"group_id": group, "channel_category": "online", "channel": "email", "owner_id": x.user, "created_by": x.user, "start_date": now, "end_date": later})
+	// Budget transactions refer to the first one, so only this one can be deleted.
+	add("unified-unused", "unified_campaignes", row{"channel_category": "online", "channel": "email", "owner_id": x.user, "created_by": x.user})
 
 	period := add("period", "budget_periods", row{"period_type": "monthly", "start_date": now, "end_date": later, "total_budget": 1000, "created_by": x.user})
 	allocation := add("allocation", "budget_allocations", row{"period_id": period, "channel_category": "online", "allocated_amount": 500})

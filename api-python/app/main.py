@@ -1,7 +1,7 @@
 from fastapi import FastAPI, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
-from app.core.auth import get_current_user_id
+from app.core.auth import get_current_organization_id
 from app.api import competitors, seo, analytics, grpc_client
 
 
@@ -28,25 +28,25 @@ def create_app() -> FastAPI:
         competitors.router, 
         prefix="/api/v1/competitors", 
         tags=["Competitors"],
-        dependencies=[Depends(get_current_user_id)]
+        dependencies=[Depends(get_current_organization_id)]
     )
     app.include_router(
         seo.router, 
         prefix="/api/v1/seo", 
         tags=["SEO"],
-        dependencies=[Depends(get_current_user_id)]
+        dependencies=[Depends(get_current_organization_id)]
     )
     app.include_router(
         analytics.router, 
         prefix="/api/v1/analytics", 
         tags=["Analytics"],
-        dependencies=[Depends(get_current_user_id)]
+        dependencies=[Depends(get_current_organization_id)]
     )
     app.include_router(
         grpc_client.router, 
         prefix="/api/v1/grpc", 
         tags=["gRPC Client"],
-        dependencies=[Depends(get_current_user_id)]
+        dependencies=[Depends(get_current_organization_id)]
     )
 
     # Health check (no auth required)

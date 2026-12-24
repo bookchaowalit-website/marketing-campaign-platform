@@ -85,32 +85,32 @@ type SMSLog struct {
 
 type SMSListRepository interface {
 	Create(l *SMSList) error
-	GetByID(id string) (*SMSList, error)
+	GetByID(orgID, id string) (*SMSList, error)
 	ListByOrg(orgID string) ([]*SMSList, error)
 	Update(l *SMSList) error
-	Delete(id string) error
-	UpdateSubscriberCount(id string, count int) error
+	Delete(orgID, id string) error
+	UpdateSubscriberCount(orgID, id string, count int) error
 }
 
 type SMSSubscriberRepository interface {
 	Create(s *SMSSubscriber) error
-	GetByID(id string) (*SMSSubscriber, error)
+	GetByID(orgID, id string) (*SMSSubscriber, error)
 	GetByPhone(orgID, phone string) (*SMSSubscriber, error)
 	ListByOrg(orgID, status string, limit, offset int) ([]*SMSSubscriber, int, error)
-	ListByList(listID string, status string, limit, offset int) ([]*SMSSubscriber, int, error)
+	ListByList(orgID, listID string, status string, limit, offset int) ([]*SMSSubscriber, int, error)
 	Update(s *SMSSubscriber) error
-	Delete(id string) error
-	OptOut(id string, reason string) error
+	Delete(orgID, id string) error
+	OptOut(orgID, id string, reason string) error
 }
 
 type SMSCampaignRepository interface {
 	Create(c *SMSCampaign) error
-	GetByID(id string) (*SMSCampaign, error)
+	GetByID(orgID, id string) (*SMSCampaign, error)
 	ListByOrg(orgID, status string, limit, offset int) ([]*SMSCampaign, int, error)
 	Update(c *SMSCampaign) error
-	Delete(id string) error
-	UpdateStatus(id, status string) error
-	UpdateSendStats(id string, sentCount, deliveredCount, failedCount int, cost float64) error
+	Delete(orgID, id string) error
+	UpdateStatus(orgID, id, status string) error
+	UpdateSendStats(orgID, id string, sentCount, deliveredCount, failedCount int, cost float64) error
 }
 
 type SMSLogRepository interface {

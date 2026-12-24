@@ -24,8 +24,8 @@ func (s *UnifiedCampaignService) CreateCampaign(ctx context.Context, c *domain.U
 	return s.repo.Create(c)
 }
 
-func (s *UnifiedCampaignService) GetCampaign(ctx context.Context, id string) (*domain.UnifiedCampaign, error) {
-	return s.repo.GetByID(id)
+func (s *UnifiedCampaignService) GetCampaign(ctx context.Context, organizationID, id string) (*domain.UnifiedCampaign, error) {
+	return s.repo.GetByID(organizationID, id)
 }
 
 func (s *UnifiedCampaignService) ListCampaigns(ctx context.Context, orgID, channel, status string, limit, offset int) ([]*domain.UnifiedCampaign, int, error) {
@@ -36,18 +36,18 @@ func (s *UnifiedCampaignService) UpdateCampaign(ctx context.Context, c *domain.U
 	return s.repo.Update(c)
 }
 
-func (s *UnifiedCampaignService) DeleteCampaign(ctx context.Context, id string) error {
-	return s.repo.Delete(id)
+func (s *UnifiedCampaignService) DeleteCampaign(ctx context.Context, organizationID, id string) error {
+	return s.repo.Delete(organizationID, id)
 }
 
-func (s *UnifiedCampaignService) SubmitForApproval(ctx context.Context, id string) error {
-	return s.repo.SubmitForApproval(id)
+func (s *UnifiedCampaignService) SubmitForApproval(ctx context.Context, organizationID, id string) error {
+	return s.repo.SubmitForApproval(organizationID, id)
 }
 
-func (s *UnifiedCampaignService) ApproveCampaign(ctx context.Context, id, approverID string) error {
-	return s.repo.Approve(id, approverID)
+func (s *UnifiedCampaignService) ApproveCampaign(ctx context.Context, organizationID, id, approverID string) error {
+	return s.repo.Approve(organizationID, id, approverID)
 }
 
-func (s *UnifiedCampaignService) RejectCampaign(ctx context.Context, id, reason string) error {
-	return s.repo.Reject(id, reason)
+func (s *UnifiedCampaignService) RejectCampaign(ctx context.Context, organizationID, id, reason string) error {
+	return s.repo.Reject(organizationID, id, reason)
 }

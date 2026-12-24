@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/infrastructure/tenant"
 )
 
 // commissionRepository implements domain.CommissionRepository
@@ -299,18 +300,17 @@ func (r *commissionRepository) UpdateStatus(ctx context.Context, id string, stat
 }
 
 // Approve approves a commission
-func (r *commissionRepository) Approve(ctx context.Context, id string, approvedBy string) error {
+func (r *commissionRepository) Approve(ctx context.Context, organizationID, id, approvedBy string) error {
 	query := `
 		UPDATE commissions SET 
 			status = 'approved', 
 			approved_at = $3, 
 			approved_by = $2, 
 			updated_at = $3 
-		WHERE id = $1
+		WHERE id = $1 AND affiliate_id IN (SELECT id FROM affiliates WHERE organization_id = $4)
 	`
 	now := time.Now()
-	_, err := r.db.ExecContext(ctx, query, id, approvedBy, now)
-	return err
+	return tenant.Affected(r.db.ExecContext(ctx, query, id, approvedBy, now, organizationID))
 }
 
 // GetTotalPendingByAffiliateID gets the total pending commission amount for an affiliate

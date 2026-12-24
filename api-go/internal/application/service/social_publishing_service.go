@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/infrastructure/tenant"
+	"github.com/lib/pq"
 	"github.com/google/uuid"
 )
 
@@ -118,7 +120,7 @@ func (s *SocialPublishService) ConnectAccount(ctx context.Context, orgID, platfo
 // GetAccounts returns all connected accounts for an org
 func (s *SocialPublishService) GetAccounts(ctx context.Context, orgID string) ([]*domain.SocialPublishAccount, error) {
 	query := `
-		SELECT id, organization_id, platform, platform_id, account_name, 
+		SELECT id, organization_id, platform, platform_id, COALESCE(account_name, ''), 
 			token_expiry, status, created_at, updated_at
 		FROM social_publish_accounts
 		WHERE organization_id = $1 AND status = 'connected'
@@ -144,10 +146,9 @@ func (s *SocialPublishService) GetAccounts(ctx context.Context, orgID string) ([
 }
 
 // DisconnectAccount disconnects a social account
-func (s *SocialPublishService) DisconnectAccount(ctx context.Context, accountID string) error {
-	query := `UPDATE social_publish_accounts SET status = 'disconnected', updated_at = NOW() WHERE id = $1`
-	_, err := s.db.Exec(query, accountID)
-	return err
+func (s *SocialPublishService) DisconnectAccount(ctx context.Context, orgID, accountID string) error {
+	query := `UPDATE social_publish_accounts SET status = 'disconnected', updated_at = NOW() WHERE id = $1 AND organization_id = $2`
+	return tenant.Affected(s.db.Exec(query, accountID, orgID))
 }
 
 // CreatePost creates a new social post
@@ -155,14 +156,14 @@ func (s *SocialPublishService) CreatePost(ctx context.Context, orgID, accountID,
 	// Get account
 	var account domain.SocialPublishAccount
 	err := s.db.QueryRow(`
-		SELECT id, organization_id, platform, platform_id, account_name, access_token, 
-			refresh_token, token_expiry, status
+		SELECT id, organization_id, platform, platform_id, COALESCE(account_name, ''), access_token, 
+			COALESCE(refresh_token, ''), token_expiry, status
 		FROM social_publish_accounts WHERE id = $1 AND organization_id = $2
 	`, accountID, orgID).Scan(&account.ID, &account.OrganizationID, &account.Platform,
 		&account.PlatformID, &account.AccountName, &account.AccessToken, &account.RefreshToken,
 		&account.TokenExpiry, &account.Status)
 	if err != nil {
-		return nil, fmt.Errorf("account not found: %w", err)
+		return nil, fmt.Errorf("account: %w", tenant.NotFound(err))
 	}
 
 	post := &domain.SocialPublishPost{
@@ -188,7 +189,7 @@ func (s *SocialPublishService) CreatePost(ctx context.Context, orgID, accountID,
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 	`
 	_, err = s.db.Exec(query, post.ID, post.OrganizationID, post.AccountID, post.Content,
-		post.MediaURLs, post.Platform, post.Status, post.ScheduledAt, post.CreatedAt, post.UpdatedAt)
+		pq.Array(post.MediaURLs), post.Platform, post.Status, post.ScheduledAt, post.CreatedAt, post.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -196,7 +197,7 @@ func (s *SocialPublishService) CreatePost(ctx context.Context, orgID, accountID,
 	// If scheduled, add to scheduler
 	if scheduledAt != nil && !scheduledAt.IsZero() {
 		s.scheduler.SchedulePost(post.ID, *scheduledAt, func() {
-			s.PublishPost(ctx, post.ID)
+			s.PublishPost(ctx, orgID, post.ID)
 		})
 	}
 
@@ -204,24 +205,24 @@ func (s *SocialPublishService) CreatePost(ctx context.Context, orgID, accountID,
 }
 
 // PublishPost publishes a post immediately
-func (s *SocialPublishService) PublishPost(ctx context.Context, postID string) error {
+func (s *SocialPublishService) PublishPost(ctx context.Context, orgID, postID string) error {
 	var post domain.SocialPublishPost
 	var account domain.SocialPublishAccount
 	
 	err := s.db.QueryRow(`
 		SELECT sp.id, sp.organization_id, sp.account_id, sp.content, sp.media_urls, 
 			sp.platform, sp.status
-		FROM social_publish_posts sp WHERE sp.id = $1
-	`, postID).Scan(&post.ID, &post.OrganizationID, &post.AccountID, &post.Content,
-		&post.MediaURLs, &post.Platform, &post.Status)
+		FROM social_publish_posts sp WHERE sp.id = $1 AND sp.organization_id = $2
+	`, postID, orgID).Scan(&post.ID, &post.OrganizationID, &post.AccountID, &post.Content,
+		pq.Array(&post.MediaURLs), &post.Platform, &post.Status)
 	if err != nil {
-		return fmt.Errorf("post not found: %w", err)
+		return fmt.Errorf("post: %w", tenant.NotFound(err))
 	}
 
 	err = s.db.QueryRow(`
-		SELECT access_token, refresh_token, token_expiry, platform_id
-		FROM social_publish_accounts WHERE id = $1
-	`, post.AccountID).Scan(&account.AccessToken, &account.RefreshToken, &account.TokenExpiry, &account.PlatformID)
+		SELECT access_token, COALESCE(refresh_token, ''), token_expiry, platform_id
+		FROM social_publish_accounts WHERE id = $1 AND organization_id = $2
+	`, post.AccountID, orgID).Scan(&account.AccessToken, &account.RefreshToken, &account.TokenExpiry, &account.PlatformID)
 	if err != nil {
 		return fmt.Errorf("account not found: %w", err)
 	}
@@ -307,22 +308,22 @@ func (s *SocialPublishService) refreshToken(platform, refreshToken string) (stri
 }
 
 // GetPostAnalytics retrieves analytics for a post
-func (s *SocialPublishService) GetPostAnalytics(ctx context.Context, postID string) (*domain.SocialPostAnalytics, error) {
+func (s *SocialPublishService) GetPostAnalytics(ctx context.Context, orgID, postID string) (*domain.SocialPostAnalytics, error) {
 	var post domain.SocialPublishPost
 	var account domain.SocialPublishAccount
 	
 	err := s.db.QueryRow(`
-		SELECT platform, platform_post_id FROM social_publish_posts WHERE id = $1 AND status = 'published'
-	`, postID).Scan(&post.Platform, &post.PlatformPostID)
+		SELECT platform, COALESCE(platform_post_id, '') FROM social_publish_posts WHERE id = $1 AND organization_id = $2 AND status = 'published'
+	`, postID, orgID).Scan(&post.Platform, &post.PlatformPostID)
 	if err != nil {
-		return nil, fmt.Errorf("published post not found")
+		return nil, fmt.Errorf("published post: %w", tenant.NotFound(err))
 	}
 
 	err = s.db.QueryRow(`
 		SELECT access_token FROM social_publish_accounts WHERE id = (
 			SELECT account_id FROM social_publish_posts WHERE id = $1
-		)
-	`, postID).Scan(&account.AccessToken)
+		) AND organization_id = $2
+	`, postID, orgID).Scan(&account.AccessToken)
 	if err != nil {
 		return nil, fmt.Errorf("account not found")
 	}
@@ -434,7 +435,7 @@ func (s *SocialPublishService) GetPosts(ctx context.Context, orgID string, limit
 
 	query := `
 		SELECT id, organization_id, account_id, content, media_urls, hashtags,
-			platform, status, scheduled_at, published_at, platform_post_id, error_msg,
+			platform, status, scheduled_at, published_at, COALESCE(platform_post_id, ''), COALESCE(error_msg, ''),
 			created_at, updated_at
 		FROM social_publish_posts
 		WHERE organization_id = $1
@@ -450,8 +451,8 @@ func (s *SocialPublishService) GetPosts(ctx context.Context, orgID string, limit
 	var posts []*domain.SocialPublishPost
 	for rows.Next() {
 		var p domain.SocialPublishPost
-		err := rows.Scan(&p.ID, &p.OrganizationID, &p.AccountID, &p.Content, &p.MediaURLs,
-			&p.Hashtags, &p.Platform, &p.Status, &p.ScheduledAt, &p.PublishedAt,
+		err := rows.Scan(&p.ID, &p.OrganizationID, &p.AccountID, &p.Content, pq.Array(&p.MediaURLs),
+			pq.Array(&p.Hashtags), &p.Platform, &p.Status, &p.ScheduledAt, &p.PublishedAt,
 			&p.PlatformPostID, &p.ErrorMsg, &p.CreatedAt, &p.UpdatedAt)
 		if err != nil {
 			return nil, 0, err
@@ -466,7 +467,7 @@ func (s *SocialPublishService) GetPosts(ctx context.Context, orgID string, limit
 func (s *SocialPublishService) GetScheduledPosts(ctx context.Context, orgID string) ([]*domain.SocialPublishPost, error) {
 	query := `
 		SELECT id, organization_id, account_id, content, media_urls, hashtags,
-			platform, status, scheduled_at, published_at, platform_post_id, error_msg,
+			platform, status, scheduled_at, published_at, COALESCE(platform_post_id, ''), COALESCE(error_msg, ''),
 			created_at, updated_at
 		FROM social_publish_posts
 		WHERE organization_id = $1 AND status = 'scheduled'
@@ -481,8 +482,8 @@ func (s *SocialPublishService) GetScheduledPosts(ctx context.Context, orgID stri
 	var posts []*domain.SocialPublishPost
 	for rows.Next() {
 		var p domain.SocialPublishPost
-		err := rows.Scan(&p.ID, &p.OrganizationID, &p.AccountID, &p.Content, &p.MediaURLs,
-			&p.Hashtags, &p.Platform, &p.Status, &p.ScheduledAt, &p.PublishedAt,
+		err := rows.Scan(&p.ID, &p.OrganizationID, &p.AccountID, &p.Content, pq.Array(&p.MediaURLs),
+			pq.Array(&p.Hashtags), &p.Platform, &p.Status, &p.ScheduledAt, &p.PublishedAt,
 			&p.PlatformPostID, &p.ErrorMsg, &p.CreatedAt, &p.UpdatedAt)
 		if err != nil {
 			return nil, err
@@ -494,20 +495,20 @@ func (s *SocialPublishService) GetScheduledPosts(ctx context.Context, orgID stri
 }
 
 // DeletePost deletes a post
-func (s *SocialPublishService) DeletePost(ctx context.Context, postID string) error {
+func (s *SocialPublishService) DeletePost(ctx context.Context, orgID, postID string) error {
 	// Get post to check if it's published
 	var platform, platformPostID, accountID string
 	err := s.db.QueryRow(`
-		SELECT platform, platform_post_id, account_id FROM social_publish_posts WHERE id = $1
-	`, postID).Scan(&platform, &platformPostID, &accountID)
+		SELECT platform, COALESCE(platform_post_id, ''), account_id FROM social_publish_posts WHERE id = $1 AND organization_id = $2
+	`, postID, orgID).Scan(&platform, &platformPostID, &accountID)
 	if err != nil {
-		return fmt.Errorf("post not found")
+		return fmt.Errorf("post: %w", tenant.NotFound(err))
 	}
 
 	// If published, try to delete from platform
 	if platformPostID != "" {
 		var accessToken string
-		s.db.QueryRow(`SELECT access_token FROM social_publish_accounts WHERE id = $1`, accountID).Scan(&accessToken)
+		s.db.QueryRow(`SELECT access_token FROM social_publish_accounts WHERE id = $1 AND organization_id = $2`, accountID, orgID).Scan(&accessToken)
 		
 		if accessToken != "" {
 			var client domain.SocialPublishClient
@@ -530,8 +531,7 @@ func (s *SocialPublishService) DeletePost(ctx context.Context, postID string) er
 	}
 
 	// Delete from DB
-	_, err = s.db.Exec(`DELETE FROM social_publish_posts WHERE id = $1`, postID)
-	return err
+	return tenant.Affected(s.db.Exec(`DELETE FROM social_publish_posts WHERE id = $1 AND organization_id = $2`, postID, orgID))
 }
 
 // GetFacebookOAuthURL returns Facebook OAuth URL
