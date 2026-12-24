@@ -231,7 +231,7 @@ func (api *isolationAPI) newTenant(t *testing.T, name string) *tenant {
 
 	campaign := add("campaign", "campaigns", row{"user_id": x.user, "type": "Email", "status": "active", "budget": 100, "spent": 40, "clicks": 10, "conversions": 2, "start_date": now})
 	add("ab-test", "ab_tests", row{"user_id": x.user, "campaign_id": campaign, "variant": "A", "status": "draft", "start_date": now})
-	group := add("group", "campaign_groups", nil)
+	group := add("group", "campaign_groups", row{"objective": "awareness"})
 	unified := add("unified", "unified_campaignes", row{"group_id": group, "channel_category": "online", "channel": "email", "owner_id": x.user, "created_by": x.user, "start_date": now, "end_date": later})
 
 	period := add("period", "budget_periods", row{"period_type": "monthly", "start_date": now, "end_date": later, "total_budget": 1000, "created_by": x.user})
@@ -268,8 +268,8 @@ func (api *isolationAPI) newTenant(t *testing.T, name string) *tenant {
 	add("email-ab-test", "email_campaign_ab_tests", row{"campaign_id_a": first, "campaign_id_b": second, "status": "running", "winner": nil})
 	add("send", "email_sends", row{"campaign_id": second, "subscriber_id": subscriber, "status": "sent"})
 
-	add("social-account", "social_accounts", row{"platform": "facebook"})
-	add("social-post", "social_posts", row{"status": "draft"})
+	add("social-account", "social_accounts", row{"platform": "facebook", "account_type": "business"})
+	add("social-post", "social_posts", row{"status": "draft", "media_type": "image", "recurring_pattern": "weekly"})
 	publisher := add("publish-account", "social_publish_accounts", row{"platform": "linkedin", "token_expiry": later, "status": "connected"})
 	// An unknown platform stops before any call leaves the process.
 	add("publish-post", "social_publish_posts", row{"account_id": publisher, "platform": "none", "status": "published"})
@@ -279,7 +279,7 @@ func (api *isolationAPI) newTenant(t *testing.T, name string) *tenant {
 	add("lead", "landing_page_leads", row{"page_id": page})
 	add("automation", "automation_workflows", row{"trigger_type": "form_submission"})
 	add("influencer", "influencers", nil)
-	add("influencer-campaign", "influencer_campaigns", row{"status": "active"})
+	add("influencer-campaign", "influencer_campaigns", row{"status": "active", "campaign_type": "giveaway"})
 
 	platform := add("ad-platform", "ad_platforms", row{"platform": "google_ads", "status": "connected"})
 	add("ad-campaign", "ad_campaigns", row{"platform_id": platform, "unified_campaign_id": unified, "status": "draft"})

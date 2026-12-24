@@ -39,6 +39,8 @@ func OpenEmpty(t *testing.T) *sql.DB {
 		t.Skip(message)
 	}
 
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
 	// Unix socket paths are limited to about 100 bytes, so t.TempDir() is too long.
 	dir, err := os.MkdirTemp("", "pg")
 	if err != nil {
@@ -46,11 +48,11 @@ func OpenEmpty(t *testing.T) *sql.DB {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	data := filepath.Join(dir, "data")
-	run(t, filepath.Join(bin, "initdb"), "-D", data, "-U", "postgres", "-A", "trust", "-E", "UTF8", "--no-sync")
-	run(t, filepath.Join(bin, "pg_ctl"), "-D", data, "-w", "-l", filepath.Join(dir, "log"),
-		"-o", fmt.Sprintf("-k %s -c listen_addresses='' -c fsync=off", dir), "start")
+	run(t, exec.Command("initdb", "-D", data, "-U", "postgres", "-A", "trust", "-E", "UTF8", "--no-sync"))
+	run(t, exec.Command("pg_ctl", "-D", data, "-w", "-l", filepath.Join(dir, "log"),
+		"-o", fmt.Sprintf("-k %s -c listen_addresses='' -c fsync=off", dir), "start"))
 	t.Cleanup(func() {
-		_ = exec.Command(filepath.Join(bin, "pg_ctl"), "-D", data, "-m", "immediate", "-w", "stop").Run()
+		_ = exec.Command("pg_ctl", "-D", data, "-m", "immediate", "-w", "stop").Run()
 	})
 
 	db, err := sql.Open("postgres", fmt.Sprintf("host=%s user=postgres dbname=postgres sslmode=disable", dir))
@@ -130,7 +132,7 @@ func findBinaries() string {
 	return ""
 }
 
-func run(t *testing.T, name string, args ...string) {
+func run(t *testing.T, command *exec.Cmd) {
 	t.Helper()
 	// pg_ctl leaves the server running with the inherited output, so the output
 	// goes to a file: a pipe would never close.
@@ -139,10 +141,9 @@ func run(t *testing.T, name string, args ...string) {
 		t.Fatal(err)
 	}
 	defer output.Close()
-	command := exec.Command(name, args...)
 	command.Stdout, command.Stderr = output, output
 	if err := command.Run(); err != nil {
 		text, _ := os.ReadFile(output.Name())
-		t.Fatalf("%s: %v\n%s", filepath.Base(name), err, text)
+		t.Fatalf("%s: %v\n%s", filepath.Base(command.Path), err, text)
 	}
 }
