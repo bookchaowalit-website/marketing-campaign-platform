@@ -147,12 +147,6 @@ func (h *ABTestHandler) UpdateABTest(c *gin.Context) {
 func (h *ABTestHandler) DeleteABTest(c *gin.Context) {
 	id := c.Param("id")
 
-	test, err := h.service.GetABTest(c.Request.Context(), organizationID(c), id)
-	if err != nil {
-		respondError(c, err, "A/B test not found")
-		return
-	}
-
 	if err := h.service.DeleteABTest(c.Request.Context(), organizationID(c), id); err != nil {
 		respondError(c, err, "A/B test not found")
 		return
