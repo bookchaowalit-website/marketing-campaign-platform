@@ -149,6 +149,12 @@ type tenant struct {
 	ids                       map[string]string
 }
 
+// isIn tells whether a response holds a row of the tenant. A few rows have no
+// text and show only the organization.
+func (x *tenant) isIn(response string) bool {
+	return strings.Contains(response, x.marker) || strings.Contains(response, x.org)
+}
+
 func (api *isolationAPI) newUser(t *testing.T, name string) *tenant {
 	t.Helper()
 	x := &tenant{marker: name + "-" + uuid.NewString()[:8], user: uuid.NewString(), ids: map[string]string{}}

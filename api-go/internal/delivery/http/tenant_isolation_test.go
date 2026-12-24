@@ -26,7 +26,7 @@ type routeCase struct {
 	refs map[string]string
 	// creates is the table where the new row must carry the caller's organization.
 	creates string
-	// list: the response holds the caller's marker and never another's.
+	// list: the response holds the caller's rows and never another's.
 	list bool
 	// aggregate: the response is numbers without a marker. It must not move when
 	// another organization gets data.
@@ -167,7 +167,7 @@ var routeCases = map[string]routeCase{
 
 	"POST /api/v1/ads/platforms/connect":      {body: map[string]any{"platform": "google_ads", "account_id": "new-account"}, creates: "ad_platforms"},
 	"GET /api/v1/ads/platforms":               {list: true},
-	"POST /api/v1/ads/campaigns":              {body: map[string]any{"name": "New", "budget": 5}, refs: map[string]string{"platform_id": "ad-platform", "unified_campaign_id": "unified"}, creates: "ad_campaigns"},
+	"POST /api/v1/ads/campaigns":              {body: map[string]any{"name": "New", "budget": 5, "targeting": map[string]any{}}, refs: map[string]string{"platform_id": "ad-platform", "unified_campaign_id": "unified"}, creates: "ad_campaigns"},
 	"GET /api/v1/ads/campaigns":               {list: true},
 	"GET /api/v1/ads/campaigns/:id":           {path: "/ads/campaigns/{ad-campaign}"},
 	"POST /api/v1/ads/campaigns/:id/sync":     {path: "/ads/campaigns/{ad-campaign}/sync"},
@@ -177,7 +177,7 @@ var routeCases = map[string]routeCase{
 	"GET /api/v1/sms/lists":               {list: true},
 	"POST /api/v1/sms/lists":              {body: map[string]any{"name": "New"}, creates: "sms_lists"},
 	"GET /api/v1/sms/subscribers":         {list: true},
-	"POST /api/v1/sms/subscribers":        {body: map[string]any{"phone": "+10000000000"}, refs: map[string]string{"list_id": "sms-list"}, creates: "sms_subscribers"},
+	"POST /api/v1/sms/subscribers":        {body: map[string]any{"phone": "+10000000000", "custom_fields": map[string]any{}}, refs: map[string]string{"list_id": "sms-list"}, creates: "sms_subscribers"},
 	"GET /api/v1/sms/campaigns":           {list: true},
 	"POST /api/v1/sms/campaigns":          {body: map[string]any{"name": "New", "message_template": "Hello"}, refs: map[string]string{"list_id": "sms-list"}, creates: "sms_campaigns"},
 	"POST /api/v1/sms/campaigns/:id/send": {path: "/sms/campaigns/{sms-campaign}/send"},
@@ -299,10 +299,10 @@ func TestTenantIsolation(t *testing.T) {
 					caller, other := pair[0], pair[1]
 					result := api.request(t, method, route, caller.bearer, nil)
 					text := result.Body.String()
-					if result.Code != http.StatusOK || !strings.Contains(text, caller.marker) {
+					if result.Code != http.StatusOK || !caller.isIn(text) {
 						t.Errorf("%s does not see its own row: %d %.300s", caller.marker, result.Code, text)
 					}
-					if strings.Contains(text, other.marker) {
+					if other.isIn(text) {
 						t.Errorf("LEAK: %s sees rows of %s", caller.marker, other.marker)
 					}
 				}
@@ -316,7 +316,7 @@ func TestTenantIsolation(t *testing.T) {
 				if result.Code != http.StatusNotFound {
 					t.Errorf("LEAK: %s: got %d, want 404: %.300s", what, result.Code, result.Body)
 				}
-				if strings.Contains(result.Body.String(), alpha.marker) {
+				if alpha.isIn(result.Body.String()) {
 					t.Errorf("LEAK: %s: the answer holds data of %s", what, alpha.marker)
 				}
 				if changed := changedTables(before, api.fingerprint(t)); len(changed) > 0 {
