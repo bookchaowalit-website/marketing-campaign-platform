@@ -15,7 +15,7 @@ repo นี้คือ Tier A interview flagship: polyglot monorepo (`web/` Nex
 | 06 | C4 Container | done | [06-c4-container.md](06-c4-container.md) | `docker-compose.yml`, Dockerfiles, `next.config.ts`, `main.go`, `config.py`, `grpc_client.py` |
 | 07 | C4 Component | done | [07-c4-component.md](07-c4-component.md) | `api-go/internal/**`, `api-python/app/**`, `web/src/**` |
 | 08 | ADRs | done (6) | [08-adr/](08-adr/) | `git log`, `README.md`, `PRODUCT.md`, SPEC-001, code and workflows per ADR |
-| 09 | ERD | done | [09-erd.md](09-erd.md) | `api-go/migrations/001..016`, repositories, Python models |
+| 09 | ERD | done | [09-erd.md](09-erd.md) | `api-go/migrations/001..017`, repositories, Python models |
 | 10 | Sequences | done (4) | [10-sequences.md](10-sequences.md) | auth, SEO, email campaign, social publish code paths |
 | 11 | State machines | done | [11-state-machines.md](11-state-machines.md) | status writes in services/repositories + CHECK constraints |
 | 12 | API & integrations | done | [12-api-integration.md](12-api-integration.md) | `router.go`, `grpc/server.go`, `marketing.proto`, `api-python/app/api/*.py`, provider clients |
@@ -42,9 +42,9 @@ repo นี้คือ Tier A interview flagship: polyglot monorepo (`web/` Nex
 ## Findings worth the owner's attention
 
 - ไม่มี deployment; `bookmarketing.bookchaowalit.com` ตอนนี้ CNAME ไป Vercel แต่ TLS handshake fail (ดู 16)
-- Tenancy: JWT ไม่มี `organization_id` → เฉพาะ unified campaigns ได้ `""` (insert UUID fail); SMS / social / ads fallback เป็น demo org `00000000-0000-0000-0000-000000000001` และ approval / affiliate / classic campaigns ใช้ `defaultOrganizationID` ตรง ๆ — ผู้ใช้ทุกคนจึงเห็นและแก้ข้อมูล demo org ชุดเดียวกัน; classic campaigns ไม่เช็ก owner บน get/update/delete (ดู 09, 11, 13)
+- Tenancy: แก้แล้ว (2026-12) ผู้ใช้แต่ละคนมี org ของตัวเองและเห็นเฉพาะข้อมูลของ org นั้น; ข้อมูลก่อน migration 017 ยังอยู่ใน demo org (ดู 09, 13)
 - `web/src/lib/affiliate-api.ts`, `external-affiliate-api.ts`, `marketing-features-api.ts` ต่อ path เป็น `/api/go/api/v1/...` → Go `/api/api/v1/...` (น่าจะ 404 ทั้งหน้า `/affiliates`, `/integrations`, `/marketing`) (ดู 03)
-- Public `/api/v1/email/track/click` เป็น open redirect; gRPC เปิดแบบ insecure + reflection; seed admin `admin@marketing.com` ยังอยู่ใน `001_init.up.sql`; stub mailer log token reset/verify (ดู 13)
+- Public `/api/v1/email/track/click` เป็น open redirect; gRPC เป็น plaintext + reflection; seed admin `admin@marketing.com` ยังอยู่ใน `001_init.up.sql`; stub mailer log token reset/verify (ดู 13)
 - `email_campaigns` เขียน status `failed` ที่ไม่อยู่ใน CHECK; SMS campaign ค้าง `sending` เมื่อไม่มี list (ดู 11)
 - Compose: volume path `/var/libgresql/data` สะกดผิด, Go migrations ไม่ถูกรันโดย initdb (อยู่ใน sub-directory), gRPC port 9090/9091 ไม่ตรงกัน, rewrites ชี้ `localhost` ใน container (ดู 06, 14, 16)
 - `api-python` start จาก checkout ไม่ได้ (import `app.grpc_client.*_pb2` ที่ไม่อยู่ใน Git และ Makefile generate ไปคนละ path) (ดู 06)

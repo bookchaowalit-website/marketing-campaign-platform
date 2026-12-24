@@ -1,7 +1,7 @@
 # 09 — ERD
 
-Schema หลักคือ `api-go/migrations/001..016_*.up.sql` (ADR-0002) รวมราว 140 ตาราง ภาพด้านล่างวาดเฉพาะตารางที่ repository/service ใน `api-go` อ่านหรือเขียน แสดงเฉพาะ field สำคัญ (key, status, FK) ตารางที่ไม่มีโค้ดใช้แสดงเป็นรายการท้ายไฟล์
-หมายเหตุสำคัญ: คอลัมน์ `organization_id` / `org_id` ในตาราง feature ส่วนใหญ่ **ไม่มี FK** ไป `organizations` (มี FK เฉพาะ `organization_members` และ `campaigns.organization_id` จาก 016)
+Schema หลักคือ `api-go/migrations/001..017_*.up.sql` (ADR-0002) รวมราว 140 ตาราง ภาพด้านล่างวาดเฉพาะตารางที่ repository/service ใน `api-go` อ่านหรือเขียน แสดงเฉพาะ field สำคัญ (key, status, FK) ตารางที่ไม่มีโค้ดใช้แสดงเป็นรายการท้ายไฟล์
+หมายเหตุสำคัญ: คอลัมน์ `organization_id` / `org_id` ในตาราง feature ส่วนใหญ่ **ไม่มี FK** ไป `organizations` (มี FK เฉพาะ `organization_members`, `campaigns.organization_id` จาก 016 และ `ab_tests` / `competitors` จาก 017)
 
 ## Identity และ tenancy
 
@@ -96,6 +96,7 @@ erDiagram
   ab_tests {
     uuid id PK
     uuid user_id FK
+    uuid organization_id FK
     uuid campaign_id FK
     varchar variant "A or B"
     varchar status "running completed draft"
@@ -140,7 +141,7 @@ erDiagram
   }
 ```
 
-Sources: `api-go/migrations/001_init.up.sql`, `012_phase1_unified_campaigns.up.sql`, `013_ppc_ads.up.sql`, `016_campaigns_organization_id.up.sql`, `api-go/internal/infrastructure/repository/campaign_repository.go`, `abtest_repository.go`, `unified_campaign_repository.go`, `approval_repository.go`, `budget_repository.go`, `calendar_repository.go`, `ads_repository.go`
+Sources: `api-go/migrations/001_init.up.sql`, `012_phase1_unified_campaigns.up.sql`, `013_ppc_ads.up.sql`, `016_campaigns_organization_id.up.sql`, `017_tenant_isolation.up.sql`, `api-go/internal/infrastructure/repository/campaign_repository.go`, `abtest_repository.go`, `unified_campaign_repository.go`, `approval_repository.go`, `budget_repository.go`, `calendar_repository.go`, `ads_repository.go`
 
 ชื่อตาราง `unified_campaignes` (สะกดแบบนี้จริงทั้งใน migration และ SQL ของ repository)
 

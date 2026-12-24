@@ -16,7 +16,7 @@ flowchart TD
     SCH["SocialScheduler timers for scheduled posts"]
   end
   subgraph CODE["Recreatable from Git"]
-    MIG["api-go/migrations 001 to 016, down files except 013 and 014"]
+    MIG["api-go/migrations 001 to 017, down files except 013 and 014"]
     SEED["Seeds: demo org, admin user, plans, roles, pipeline stages"]
   end
   subgraph EXTD["Held by providers"]

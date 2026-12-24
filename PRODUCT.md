@@ -36,9 +36,11 @@ the 2026-08-05 audit. Canonical packages are the top-level folders above.
 
 | Surface | Auth / tenancy notes |
 |---|---|
-| Go JWT login/register | Issues tokens; middleware fills `user_id` / `email` / `role` |
-| Multi-tenant org | `organizations` table + `organization_id` on campaigns (added in migration 016) |
-| **Gap** | JWT **does not** populate `organization_id` in request context — handlers that read it get `""` |
+| Go JWT login/register | Issues tokens; registration creates the user, an organization of their own and an owner membership in one transaction |
+| Multi-tenant org | The Go HTTP middleware, the gRPC server and the Python service look up the caller's organization in `organization_members` on every request, never in client input. Without an active one the request is refused (403) |
+| Rows by ID | Every route that takes an ID carries the organization in its SQL; another organization's ID answers 404 |
+| Public tracking | Email and affiliate tracking need no login; the organization comes from the stored row |
+| **Limits** | One organization per user in practice (the oldest active membership wins): no invitations, no switching, and `organization_members.role` is not enforced. `users.role = admin` is global, but an admin still sees only their own organization's rows |
 
 ## Main user flows (Observed)
 
@@ -61,7 +63,7 @@ migrations had never cleanly applied**, until the audit pass.
 | Email service variable shadowing (campaigns could not send) | Fixed |
 | Migrations (FK order, CHECK typo, invalid `CREATE TRIGGER IF NOT EXISTS`, table name collisions) | Fixed |
 | `campaigns.organization_id` missing despite query layer | Fixed (migration 016) |
-| Auth middleware never injects `organization_id` | **Documented limitation** — needs product decision |
+| Auth middleware never injected `organization_id`: all users shared one demo organization, and reads and writes by ID did not check the owner | Fixed 2026-12 (migration 017); a test covers every route in the router with two organizations |
 | Python service pins need Python 3.11 | Environment mismatch, not code defect |
 | Web: missing ESLint; unexported `apiGo`; SEO response shape | Fixed |
 
@@ -85,28 +87,31 @@ build` + standalone `node .next/standalone/server.js` route smoke.
 
 - **Verified:** Go builds; migration set applies; web builds with ESLint.  
 - **Observed:** Feature surface is large; not every handler is E2E-tested.  
-- **Planned / incomplete:** Real multi-tenant org membership in JWT; Python
-  live suite on 3.11; automated tests for Go/web (none today).
+- **Verified (2026-12):** Tenant isolation of the Go HTTP API, gRPC and the
+  Python competitor API, by tests against a throwaway PostgreSQL in CI.  
+- **Planned / incomplete:** Organization invitations, switching and roles;
+  tests of feature behaviour beyond isolation.
 
 ## Tradeoffs
 
 - Polyglot depth is the portfolio strength and the ops cost (three
   runtimes, gRPC codegen, dual social domains).  
-- Multi-tenancy was bolted on after campaigns existed — column fix is
-  easy; **auth context wiring is the real product decision**.  
+- Multi-tenancy was bolted on after campaigns existed. The organization is
+  looked up on every request instead of stored in the JWT: one more query,
+  but removing a membership takes effect at once.  
 - Pricing/MCP-style marketing claims in older docs are not the evidence
   base for this case study — use live build/migrate/run evidence instead.
 
 ## What I'm proud of
 
 Turning a monorepo that looked complete but **could not compile or
-migrate** into one that can — and leaving the org-auth gap explicit rather
-than hardcoding more `defaultOrganizationID` shortcuts.
+migrate** into one that can, and then closing its tenancy gap with a test that
+fails when a new route has no isolation case.
 
 ## Next improvements
 
-1. Product decision: registration → org creation? multi-org? active org
-   header/claim? Then wire middleware + handlers.  
+1. Product decision: invitations, several organizations per user and how to
+   switch between them; enforce `organization_members.role`.  
 2. `go test` / vitest smoke for auth + campaigns + SEO unwrap.  
 3. Python 3.11 Docker target for analytics service.  
 4. Selective nested commits for clusters A → B → C (owner-approved).

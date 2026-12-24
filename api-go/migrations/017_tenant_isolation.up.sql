@@ -1,8 +1,9 @@
 -- Tenant isolation - UP
 -- The organization of a request now comes from organization_members, so every
 -- user needs a membership. Nothing is deleted and no existing row moves: data
--- created before this migration stays with the demo organization, and an
--- operator who wants a user to keep seeing it adds a membership there.
+-- created before this migration stays with the demo organization. The oldest
+-- active membership decides, so an operator who wants a user to keep seeing that
+-- data points the user's membership at the demo organization.
 
 -- 1. A user with no membership at all gets an organization of their own.
 --    A user whose memberships were all deactivated is left alone on purpose.
