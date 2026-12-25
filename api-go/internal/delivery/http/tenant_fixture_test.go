@@ -276,7 +276,8 @@ func (api *isolationAPI) newTenant(t *testing.T, name string) *tenant {
 	add("email-ab-test", "email_campaign_ab_tests", row{"campaign_id_a": first, "campaign_id_b": second, "status": "running", "winner": nil})
 	add("send", "email_sends", row{"campaign_id": second, "subscriber_id": subscriber, "status": "sent"})
 
-	add("social-account", "social_accounts", row{"platform": "facebook", "account_type": "business"})
+	social := add("social-account", "social_accounts", row{"platform": "facebook", "account_type": "business"})
+	add("social-analytics", "social_analytics", row{"account_id": social, "platform": "facebook", "impressions": 700, "engagement_count": 70})
 	add("social-post", "social_posts", row{"status": "draft", "media_type": "image", "recurring_pattern": "weekly"})
 	publisher := add("publish-account", "social_publish_accounts", row{"platform": "linkedin", "token_expiry": later, "status": "connected"})
 	// An unknown platform stops before any call leaves the process.
@@ -286,8 +287,9 @@ func (api *isolationAPI) newTenant(t *testing.T, name string) *tenant {
 	page := add("page", "landing_pages", row{"status": "published", "view_count": 4})
 	add("lead", "landing_page_leads", row{"page_id": page})
 	add("automation", "automation_workflows", row{"trigger_type": "form_submission"})
-	add("influencer", "influencers", nil)
-	add("influencer-campaign", "influencer_campaigns", row{"status": "active", "campaign_type": "giveaway"})
+	influencer := add("influencer", "influencers", nil)
+	giveaway := add("influencer-campaign", "influencer_campaigns", row{"status": "active", "campaign_type": "giveaway", "total_reach": 800, "spent": 80})
+	add("collaboration", "influencer_collaborations", row{"campaign_id": giveaway, "influencer_id": influencer})
 
 	platform := add("ad-platform", "ad_platforms", row{"platform": "google_ads", "status": "connected"})
 	add("ad-campaign", "ad_campaigns", row{"platform_id": platform, "unified_campaign_id": unified, "status": "draft"})

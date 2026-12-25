@@ -26,6 +26,9 @@ type routeCase struct {
 	refs map[string]string
 	// creates is the table where the new row must carry the caller's organization.
 	creates string
+	// keeps is the table where the other organization's rows must stay as they
+	// are, for a route that changes the caller's rows without naming one.
+	keeps string
 	// list: the response holds the caller's rows and never another's.
 	list bool
 	// aggregate: the response is numbers without a marker. It must not move when
@@ -84,7 +87,7 @@ var routeCases = map[string]routeCase{
 	"POST /api/v1/affiliates/:id/approve":  {path: "/affiliates/{affiliate}/approve"},
 	"POST /api/v1/affiliates/:id/suspend":  {path: "/affiliates/{affiliate}/suspend"},
 	"GET /api/v1/affiliates/settings":      {list: true},
-	"PUT /api/v1/affiliates/settings":      {body: map[string]any{"program_name": "Renamed"}},
+	"PUT /api/v1/affiliates/settings":      {body: map[string]any{"program_name": "Renamed"}, keeps: "affiliate_settings"},
 
 	"POST /api/v1/integrations/connect":                 {body: map[string]any{"platform": "custom"}, status: http.StatusInternalServerError, why: "no integration exists for the made-up platform; a real one calls the platform"},
 	"GET /api/v1/integrations/accounts":                 {list: true},
@@ -153,7 +156,7 @@ var routeCases = map[string]routeCase{
 	"POST /api/v1/calendar/events":       {body: map[string]any{"event_type": "custom", "title": "New", "start_time": "2026-11-01T09:00:00Z"}, refs: map[string]string{"campaign_id": "unified"}, creates: "marketing_calendar"},
 	"GET /api/v1/calendar/events":        {list: true},
 	"GET /api/v1/calendar/events/:id":    {path: "/calendar/events/{event}"},
-	"PUT /api/v1/calendar/events/:id":    {path: "/calendar/events/{event}", body: map[string]any{"title": "Renamed"}},
+	"PUT /api/v1/calendar/events/:id":    {path: "/calendar/events/{event}", body: map[string]any{"title": "Renamed"}, refs: map[string]string{"campaign_id": "unified"}},
 	"DELETE /api/v1/calendar/events/:id": {path: "/calendar/events/{event}"},
 	"POST /api/v1/calendar/views":        {body: map[string]any{"name": "New", "view_type": "month"}, creates: "calendar_views"},
 	"GET /api/v1/calendar/views":         {list: true},
@@ -354,13 +357,26 @@ func TestTenantIsolation(t *testing.T) {
 				t.Fatalf("%s has no organization column", c.creates)
 				return 0
 			}
-			mine, theirs := owned(beta), owned(alpha)
+			kept := func() string {
+				if c.keeps == "" {
+					return ""
+				}
+				var rows string
+				if err := api.db.QueryRow("SELECT string_agg(r::text, '|' ORDER BY r::text) FROM "+c.keeps+" r WHERE organization_id = $1", alpha.org).Scan(&rows); err != nil {
+					t.Fatal(err)
+				}
+				return rows
+			}
+			mine, theirs, untouched := owned(beta), owned(alpha), kept()
 			result := api.request(t, method, path, caller.bearer, c.payload(t, caller, nil, ""))
 			if c.status == 0 && !isSuccess(result.Code) || c.status != 0 && result.Code != c.status {
 				t.Errorf("the owner's request: got %d %.300s", result.Code, result.Body)
 			}
 			if c.creates != "" && (owned(beta) != mine+1 || owned(alpha) != theirs) {
 				t.Errorf("the new row in %s does not belong to the caller's organization", c.creates)
+			}
+			if kept() != untouched {
+				t.Errorf("LEAK: the request changed another organization's rows in %s", c.keeps)
 			}
 		})
 	}
