@@ -49,7 +49,7 @@ def test_a_missing_or_published_key_stops_the_server(key):
 
 
 def test_migrations_need_no_signing_key():
-    environment = {k: v for k, v in os.environ.items() if k != "JWT_SECRET"}
+    environment = {**os.environ, "JWT_SECRET": ""}  # empty also wins over a developer's .env
     root = Path(__file__).resolve().parents[1]
     for module, works in (("app.core.database", True), ("app.core.auth", False)):
         done = subprocess.run([sys.executable, "-c", f"import {module}"], cwd=root, env=environment, capture_output=True, text=True)
