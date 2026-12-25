@@ -247,6 +247,8 @@ docker-compose -f docker/docker-compose.yml build
 ### Deploy
 
 ```bash
+# First set JWT_SECRET in this shell (make one with: openssl rand -hex 32). Compose gives it to
+# both APIs. Keep it: a new one signs everybody out.
 docker-compose -f docker/docker-compose.yml up -d
 ```
 
