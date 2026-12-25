@@ -36,6 +36,13 @@ func TestTenantIsolationMigration(t *testing.T) {
 	}
 	exec(`INSERT INTO organization_members (organization_id, user_id, role) VALUES ($1, $2, 'member')`, demoOrganization, member)
 	exec(`INSERT INTO organization_members (organization_id, user_id, role, is_active) VALUES ($1, $2, 'member', false)`, demoOrganization, removed)
+	// Left the demo organization, then joined another one that still counts.
+	moved, second, movedTest := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	exec(`INSERT INTO users (id, email, password_hash, full_name) VALUES ($1, $2, $3, 'Reader Four')`, moved, moved+"@example.test", uuid.NewString())
+	exec(`INSERT INTO organizations (id, name, slug) VALUES ($1, 'Second', 'second')`, second)
+	exec(`INSERT INTO organization_members (organization_id, user_id, role, is_active, joined_at) VALUES ($1, $2, 'member', false, NOW() - INTERVAL '2 days')`, demoOrganization, moved)
+	exec(`INSERT INTO organization_members (organization_id, user_id, role, joined_at) VALUES ($1, $2, 'member', NOW() - INTERVAL '1 day')`, second, moved)
+	exec(`INSERT INTO ab_tests (id, user_id, name, variant, status, start_date) VALUES ($1, $2, 'Moved', 'A', 'draft', NOW())`, movedTest, moved)
 	ownTest, orphanTest, campaign, orphanCampaign := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	exec(`INSERT INTO campaigns (id, name, type, start_date, organization_id, user_id) VALUES ($1, 'Kept', 'Email', NOW(), $2, $3)`, campaign, demoOrganization, named)
 	exec(`INSERT INTO campaigns (id, name, type, start_date) VALUES ($1, 'Old', 'Email', NOW())`, orphanCampaign)
@@ -64,6 +71,7 @@ func TestTenantIsolationMigration(t *testing.T) {
 			"campaign":                  {text(`SELECT organization_id FROM campaigns WHERE id = $1`, campaign), demoOrganization},
 			"campaign without an owner": {text(`SELECT organization_id FROM campaigns WHERE id = $1`, orphanCampaign), demoOrganization},
 			"A/B test":                  {text(`SELECT organization_id FROM ab_tests WHERE id = $1`, ownTest), home(named)},
+			"A/B test of a mover":       {text(`SELECT organization_id FROM ab_tests WHERE id = $1`, movedTest), second},
 			"A/B test without a user":   {text(`SELECT organization_id FROM ab_tests WHERE id = $1`, orphanTest), demoOrganization},
 			"competitor":                {text(`SELECT organization_id FROM competitors WHERE domain = 'watched.example'`), demoOrganization},
 			"number of users":           {text(`SELECT COUNT(*) FROM users`), users},

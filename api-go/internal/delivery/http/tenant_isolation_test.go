@@ -447,4 +447,17 @@ func TestAffiliateRegistration(t *testing.T) {
 	if api.count(t, `SELECT COUNT(*) FROM affiliates WHERE user_id = $1 AND organization_id = $2`, alpha.user, alpha.org) != 1 {
 		t.Error("the affiliate does not belong to the user's organization")
 	}
+
+	// A new organization has nobody but its owner to approve anyone, so the
+	// owner starts active. Every other member still waits for approval.
+	member := api.newUser(t, "member")
+	api.exec(t, `INSERT INTO organization_members (organization_id, user_id, role) VALUES ($1, $2, 'member')`, alpha.org, member.user)
+	if result := api.request(t, http.MethodPost, "/api/v1/affiliates/register", member.bearer, map[string]any{}); !isSuccess(result.Code) {
+		t.Fatalf("got %d %s", result.Code, result.Body)
+	}
+	for _, x := range []struct{ user, status string }{{alpha.user, "active"}, {member.user, "pending"}} {
+		if api.count(t, `SELECT COUNT(*) FROM affiliates WHERE user_id = $1 AND status = $2`, x.user, x.status) != 1 {
+			t.Errorf("the affiliate of %s is not %s", x.user, x.status)
+		}
+	}
 }
