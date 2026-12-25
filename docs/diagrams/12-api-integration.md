@@ -78,19 +78,20 @@ sequenceDiagram
   actor A as Admin browser
   participant G as api-go integrations
   participant P as Shopee or TikTok
-  A->>G: GET /api/v1/integrations/oauth/shopee?state=..., Bearer admin
-  G-->>A: auth URL, state default random-state if empty
+  A->>G: GET /api/v1/integrations/oauth/tiktok, Bearer admin
+  G-->>A: auth URL with a signed state (user, organization, platform, 10 minutes)
   A->>P: authorize
   P-->>A: redirect with code and state
-  A->>G: GET /api/v1/integrations/oauth/shopee/callback?code=..., Bearer admin
+  A->>G: GET /api/v1/integrations/oauth/tiktok/callback?code=...&state=..., Bearer admin
+  G->>G: check state, 400 if it is not this user's
   G->>P: exchange code for tokens
   G->>G: save external_affiliate_accounts, org = caller's organization
-  G-->>A: JSON account_id, platform, state echoed back
+  G-->>A: JSON account_id, platform
 ```
 
 Sources: `api-go/internal/delivery/http/external_affiliate_handler.go` (`GetOAuthURL`, `HandleOAuthCallback`), `api-go/internal/application/service/external_affiliate_service.go`, `shopee_integration.go`, `tiktok_integration.go`
 
-ข้อสังเกต: `state` ไม่ถูกตรวจ (แค่ echo กลับ) และ callback อยู่ใต้ admin JWT: redirect ตรงจาก provider ไม่มี `Authorization` header จึงต้องมีหน้า frontend รับ code แล้วเรียกต่อ ซึ่งไม่พบใน `web/src`
+ข้อสังเกต: `state` ออกโดยเซิร์ฟเวอร์และตรวจก่อนแลก code ทุกทาง (`oauth_state.go`; รวม `POST integrations/connect` ที่ส่ง `authorization_code` และ `POST social-pub/connect`) ส่วน callback อยู่ใต้ admin JWT: redirect ตรงจาก provider ไม่มี `Authorization` header จึงต้องมีหน้า frontend รับ code แล้วเรียกต่อ ซึ่งไม่พบใน `web/src`
 
 ## Open questions
 

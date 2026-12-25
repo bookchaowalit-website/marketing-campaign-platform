@@ -51,7 +51,7 @@ func (f *FacebookClient) ExchangeCode(code string) (accessToken, refreshToken st
 
 	resp, err := f.httpClient.Get(tokenURL + "?" + params.Encode())
 	if err != nil {
-		return "", "", 0, fmt.Errorf("failed to exchange code: %w", err)
+		return "", "", 0, fmt.Errorf("failed to exchange code: %w", withoutURL(err))
 	}
 	defer resp.Body.Close()
 
@@ -82,7 +82,7 @@ func (f *FacebookClient) getLongLivedToken(shortToken string) (string, int, erro
 
 	resp, err := f.httpClient.Get(tokenURL + "?" + params.Encode())
 	if err != nil {
-		return "", 0, err
+		return "", 0, withoutURL(err)
 	}
 	defer resp.Body.Close()
 
@@ -325,7 +325,7 @@ func (f *FacebookClient) RefreshLongLivedToken(currentToken string) (newToken st
 
 	resp, err := f.httpClient.Get(tokenURL + "?" + params.Encode())
 	if err != nil {
-		return "", 0, err
+		return "", 0, withoutURL(err)
 	}
 	defer resp.Body.Close()
 

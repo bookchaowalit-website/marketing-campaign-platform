@@ -147,13 +147,15 @@ func NewRouter(db *sql.DB) *Router {
 		extAffiliateService.RegisterIntegration(domain.PlatformTikTok, tiktokIntegration)
 	}
 
+	oauthStates := service.NewOAuthStates(jwtSecret)
+
 	// Initialize handlers
 	campaignHandler := NewCampaignHandler(campaignService)
 	dashboardHandler := NewDashboardHandler(dashboardService)
 	authHandler := NewAuthHandler(authService)
 	abTestHandler := NewABTestHandler(abTestService)
 	affiliateHandler := NewAffiliateHandler(affiliateService)
-	extAffiliateHandler := NewExternalAffiliateHandler(extAffiliateService)
+	extAffiliateHandler := NewExternalAffiliateHandler(extAffiliateService, oauthStates)
 	
 	// Initialize unified campaign handler
 	unifiedCampaignRepo := repository.NewUnifiedCampaignRepository(db)
@@ -163,7 +165,7 @@ func NewRouter(db *sql.DB) *Router {
 	// Initialize social handler (only if social service is available)
 	var socialHandler *SocialHandler
 	if socialPublishService != nil {
-		socialHandler = NewSocialHandler(socialPublishService)
+		socialHandler = NewSocialHandler(socialPublishService, oauthStates)
 	}
 
 	// Initialize marketing features services

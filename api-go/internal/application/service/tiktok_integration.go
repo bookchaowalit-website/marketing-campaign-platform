@@ -505,7 +505,7 @@ func (t *TikTokIntegration) makeAPICallRaw(ctx context.Context, path string, par
 	if err != nil {
 		return nil, &PlatformAPIError{
 			Platform:   domain.PlatformTikTok,
-			Message:    err.Error(),
+			Message:    withoutURL(err).Error(),
 			StatusCode: 0,
 		}
 	}

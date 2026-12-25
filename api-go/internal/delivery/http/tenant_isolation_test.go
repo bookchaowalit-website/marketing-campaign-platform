@@ -100,7 +100,7 @@ var routeCases = map[string]routeCase{
 	"POST /api/v1/integrations/accounts/:id/link":       {path: "/integrations/accounts/{account}/link", body: map[string]any{"product_url": "https://example.test/p"}, status: http.StatusInternalServerError, why: "the owner gets past the ownership check and stops at the made-up platform"},
 	"GET /api/v1/integrations/dashboard":                {list: true},
 	"GET /api/v1/integrations/oauth/:platform":          {exempt: "builds a URL, reads no stored data"},
-	"GET /api/v1/integrations/oauth/:platform/callback": {exempt: "exchanges a code with the platform; it stores through the same call as connect"},
+	"GET /api/v1/integrations/oauth/:platform/callback": {exempt: "exchanges a code with the platform; TestOAuthConnection checks who may finish it"},
 
 	"GET /api/v1/email/lists":                   {list: true},
 	"POST /api/v1/email/lists":                  {body: map[string]any{"name": "New"}, creates: "email_lists"},
@@ -120,7 +120,7 @@ var routeCases = map[string]routeCase{
 	"POST /api/v1/social/posts/:id/schedule": {path: "/social/posts/{social-post}/schedule", body: map[string]any{"scheduled_time": "2027-01-01T09:00:00Z"}, refs: map[string]string{"account_id": "social-account"}},
 
 	"GET /api/v1/social-pub/oauth/:platform":          {exempt: "builds a URL, reads no stored data"},
-	"POST /api/v1/social-pub/connect":                 {exempt: "needs a live answer from Facebook; the row it stores takes the organization from the context"},
+	"POST /api/v1/social-pub/connect":                 {exempt: "needs a live answer from Facebook; TestOAuthConnection checks who may finish it"},
 	"GET /api/v1/social-pub/accounts":                 {list: true},
 	"POST /api/v1/social-pub/accounts/:id/disconnect": {path: "/social-pub/accounts/{publish-account}/disconnect"},
 	"GET /api/v1/social-pub/posts":                    {list: true},

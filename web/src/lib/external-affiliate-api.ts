@@ -87,10 +87,9 @@ export const externalAffiliateApi = {
 
   // OAuth
 
-  // Get OAuth URL for a platform
-  getOAuthUrl: async (platform: string, state?: string): Promise<{ oauth_url: string }> => {
-    const stateParam = state ? `?state=${state}` : ''
-    const response = await apiGo.get(`/api/v1/integrations/oauth/${platform}${stateParam}`)
+  // Get OAuth URL for a platform. The server puts a signed state in it; send that state back with the code.
+  getOAuthUrl: async (platform: string): Promise<{ oauth_url: string }> => {
+    const response = await apiGo.get(`/api/v1/integrations/oauth/${platform}`)
     return response.data
   },
 }

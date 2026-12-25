@@ -464,7 +464,7 @@ func (s *ShopeeIntegration) makeAPICall(ctx context.Context, account *domain.Ext
 	if err != nil {
 		return nil, &PlatformAPIError{
 			Platform:   domain.PlatformShopee,
-			Message:    err.Error(),
+			Message:    withoutURL(err).Error(),
 			StatusCode: 0,
 		}
 	}
