@@ -213,19 +213,15 @@ live server against it:
   before multi-tenancy (the `organizations` table) existed; the
   repository layer was later rewritten to query by `organization_id`, but
   no migration ever added that column to the pre-existing table. Added it.
-- **Found, documented, not fixed** — a real architectural gap, not a
-  bug with a clear one-line fix: the auth middleware's JWT claims only
-  ever populate `user_id`/`email`/`role` in request context, never
-  `organization_id`. Every handler that reads
-  `c.GetString("organization_id")` (e.g. `unified_campaign_handler.go`)
-  always gets an empty string for every user, which then fails as
-  `invalid input syntax for type uuid: ""` against the database. The
-  "legacy" campaigns handler avoids this by using a hardcoded
-  `defaultOrganizationID` constant instead of real auth context — real
-  multi-tenant org-membership resolution was never wired into
-  authentication. Fixing this properly requires a product decision (does
-  registration create an org? can a user belong to several? how is the
-  active one selected?) that's out of scope for an audit pass.
+- **Found in that pass, fixed in December 2026** — the auth middleware never
+  set `organization_id`, so handlers used one shared demo organization (or an
+  empty string), and most reads, updates and deletes by ID did not check the
+  owner: any registered user could see and change other users' data.
+  Registration now creates an organization with the user, the server resolves
+  it from `organization_members` on every request, and the SQL is limited to
+  it. Migration 017 gives existing users an organization. Rows created before
+  it stay in the demo organization, so those users no longer see them until an
+  operator points their membership there.
 - Verified live end-to-end: real user registration → real bcrypt
   password + JWT issuance → login → an authenticated request correctly
   401s without a token and succeeds with one → all 16 migrations apply
@@ -292,8 +288,12 @@ Coverage includes registration and hashed-password/token persistence, login,
 authenticated campaign creation, malformed/invalid input, duplicate accounts,
 wrong credentials, inactive accounts, missing/tampered authentication, and
 repository write failures. The tests await the local verification-email
-handoff before sending the next request. These checks do not claim tenant
-isolation or change the documented demo-organization behavior.
+handoff before sending the next request. These checks do not cover tenant
+isolation; `tenant_isolation_test.go` does. It sends every route of the router
+through two organizations on a throwaway PostgreSQL, and fails when a route has
+no case. It needs the PostgreSQL server binaries (`initdb`, `pg_ctl`): without
+them it is skipped locally and fails in CI. Set `TEST_POSTGRES_BIN` when they
+are not in a usual place.
 
 Verified on 2026-10-15 with Go 1.25.14: `go vet ./...` and the full `go test`
 command passed (7 top-level tests, 15 subtests). Mutation checks confirmed the

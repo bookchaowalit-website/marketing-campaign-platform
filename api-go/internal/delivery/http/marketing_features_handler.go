@@ -54,7 +54,7 @@ func (h *MarketingFeaturesHandler) CreateEmailList(c *gin.Context) {
 		return
 	}
 
-	list, err := h.emailService.CreateList(c.Request.Context(), defaultOrganizationID, req.Name, req.Description)
+	list, err := h.emailService.CreateList(c.Request.Context(), organizationID(c), req.Name, req.Description)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -65,7 +65,7 @@ func (h *MarketingFeaturesHandler) CreateEmailList(c *gin.Context) {
 
 // GetEmailLists handles GET /api/v1/email/lists
 func (h *MarketingFeaturesHandler) GetEmailLists(c *gin.Context) {
-	lists, err := h.emailService.GetLists(c.Request.Context(), defaultOrganizationID)
+	lists, err := h.emailService.GetLists(c.Request.Context(), organizationID(c))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -88,9 +88,9 @@ func (h *MarketingFeaturesHandler) AddSubscriber(c *gin.Context) {
 		return
 	}
 
-	subscriber, err := h.emailService.AddSubscriber(c.Request.Context(), defaultOrganizationID, req.Email, req.FirstName, req.LastName, req.Source, req.ListIDs)
+	subscriber, err := h.emailService.AddSubscriber(c.Request.Context(), organizationID(c), req.Email, req.FirstName, req.LastName, req.Source, req.ListIDs)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "Email list not found")
 		return
 	}
 
@@ -102,7 +102,7 @@ func (h *MarketingFeaturesHandler) GetSubscribers(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
 
-	subscribers, total, err := h.emailService.GetSubscribers(c.Request.Context(), defaultOrganizationID, limit, offset)
+	subscribers, total, err := h.emailService.GetSubscribers(c.Request.Context(), organizationID(c), limit, offset)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -126,9 +126,9 @@ func (h *MarketingFeaturesHandler) CreateEmailCampaign(c *gin.Context) {
 		return
 	}
 
-	campaign, err := h.emailService.CreateCampaign(c.Request.Context(), defaultOrganizationID, req.Name, req.Subject, req.FromName, req.FromEmail, req.HTMLContent, req.ListIDs)
+	campaign, err := h.emailService.CreateCampaign(c.Request.Context(), organizationID(c), req.Name, req.Subject, req.FromName, req.FromEmail, req.HTMLContent, req.ListIDs)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "Email list not found")
 		return
 	}
 
@@ -140,7 +140,7 @@ func (h *MarketingFeaturesHandler) GetEmailCampaigns(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
 
-	campaigns, total, err := h.emailService.GetCampaigns(c.Request.Context(), defaultOrganizationID, limit, offset)
+	campaigns, total, err := h.emailService.GetCampaigns(c.Request.Context(), organizationID(c), limit, offset)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -165,7 +165,7 @@ func (h *MarketingFeaturesHandler) CreateSocialPost(c *gin.Context) {
 		return
 	}
 
-	post, err := h.socialService.CreatePost(c.Request.Context(), defaultOrganizationID, req.Content, req.MediaURLs, req.Hashtags)
+	post, err := h.socialService.CreatePost(c.Request.Context(), organizationID(c), req.Content, req.MediaURLs, req.Hashtags)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -193,8 +193,8 @@ func (h *MarketingFeaturesHandler) ScheduleSocialPost(c *gin.Context) {
 		return
 	}
 
-	if err := h.socialService.SchedulePost(c.Request.Context(), postID, req.AccountID, scheduledTime); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	if err := h.socialService.SchedulePost(c.Request.Context(), organizationID(c), postID, req.AccountID, scheduledTime); err != nil {
+		respondError(c, err, "Post or account not found")
 		return
 	}
 
@@ -206,7 +206,7 @@ func (h *MarketingFeaturesHandler) GetSocialPosts(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
 
-	posts, err := h.socialService.GetPosts(c.Request.Context(), defaultOrganizationID, limit, offset)
+	posts, err := h.socialService.GetPosts(c.Request.Context(), organizationID(c), limit, offset)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -237,7 +237,7 @@ func (h *MarketingFeaturesHandler) CreateLandingPage(c *gin.Context) {
 		slug = req.Name // Should generate a slug
 	}
 
-	page, err := h.landingService.CreatePage(c.Request.Context(), defaultOrganizationID, req.Name, slug, req.Title, req.HTMLContent)
+	page, err := h.landingService.CreatePage(c.Request.Context(), organizationID(c), req.Name, slug, req.Title, req.HTMLContent)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -251,7 +251,7 @@ func (h *MarketingFeaturesHandler) GetLandingPages(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
 
-	pages, err := h.landingService.GetPages(c.Request.Context(), defaultOrganizationID, limit, offset)
+	pages, err := h.landingService.GetPages(c.Request.Context(), organizationID(c), limit, offset)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -276,9 +276,9 @@ func (h *MarketingFeaturesHandler) CreateLead(c *gin.Context) {
 		return
 	}
 
-	lead, err := h.landingService.CreateLead(c.Request.Context(), defaultOrganizationID, pageID, req.Email, req.FirstName, req.LastName, req.Phone, req.CustomData)
+	lead, err := h.landingService.CreateLead(c.Request.Context(), organizationID(c), pageID, req.Email, req.FirstName, req.LastName, req.Phone, req.CustomData)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "Landing page not found")
 		return
 	}
 
@@ -301,7 +301,7 @@ func (h *MarketingFeaturesHandler) CreateWorkflow(c *gin.Context) {
 		return
 	}
 
-	workflow, err := h.automationService.CreateWorkflow(c.Request.Context(), defaultOrganizationID, req.Name, req.TriggerType, req.TriggerConfig)
+	workflow, err := h.automationService.CreateWorkflow(c.Request.Context(), organizationID(c), req.Name, req.TriggerType, req.TriggerConfig)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -312,7 +312,7 @@ func (h *MarketingFeaturesHandler) CreateWorkflow(c *gin.Context) {
 
 // GetWorkflows handles GET /api/v1/automation/workflows
 func (h *MarketingFeaturesHandler) GetWorkflows(c *gin.Context) {
-	workflows, err := h.automationService.GetWorkflows(c.Request.Context(), defaultOrganizationID)
+	workflows, err := h.automationService.GetWorkflows(c.Request.Context(), organizationID(c))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -338,7 +338,7 @@ func (h *MarketingFeaturesHandler) CreateInfluencer(c *gin.Context) {
 		return
 	}
 
-	influencer, err := h.influencerService.CreateInfluencer(c.Request.Context(), defaultOrganizationID, req.Name, req.Email, req.Category, req.Niches)
+	influencer, err := h.influencerService.CreateInfluencer(c.Request.Context(), organizationID(c), req.Name, req.Email, req.Category, req.Niches)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -352,7 +352,7 @@ func (h *MarketingFeaturesHandler) GetInfluencers(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
 
-	influencers, err := h.influencerService.GetInfluencers(c.Request.Context(), defaultOrganizationID, limit, offset)
+	influencers, err := h.influencerService.GetInfluencers(c.Request.Context(), organizationID(c), limit, offset)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -373,7 +373,7 @@ func (h *MarketingFeaturesHandler) CreateInfluencerCampaign(c *gin.Context) {
 		return
 	}
 
-	campaign, err := h.influencerService.CreateCampaign(c.Request.Context(), defaultOrganizationID, req.Name, req.CampaignType, req.Budget)
+	campaign, err := h.influencerService.CreateCampaign(c.Request.Context(), organizationID(c), req.Name, req.CampaignType, req.Budget)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -388,7 +388,7 @@ func (h *MarketingFeaturesHandler) CreateInfluencerCampaign(c *gin.Context) {
 
 // GetMarketingOverview handles GET /api/v1/reporting/overview
 func (h *MarketingFeaturesHandler) GetMarketingOverview(c *gin.Context) {
-	overview, err := h.reportingService.GetMarketingOverview(c.Request.Context(), defaultOrganizationID)
+	overview, err := h.reportingService.GetMarketingOverview(c.Request.Context(), organizationID(c))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -410,7 +410,7 @@ func (h *MarketingFeaturesHandler) TrackEvent(c *gin.Context) {
 		return
 	}
 
-	if err := h.reportingService.TrackEvent(c.Request.Context(), defaultOrganizationID, req.EventType, req.EventCategory, req.EventAction, req.EventData); err != nil {
+	if err := h.reportingService.TrackEvent(c.Request.Context(), organizationID(c), req.EventType, req.EventCategory, req.EventAction, req.EventData); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}

@@ -19,10 +19,7 @@ func NewDashboardHandler(service *service.DashboardService) *DashboardHandler {
 
 // GetOverview handles GET /api/v1/dashboard
 func (h *DashboardHandler) GetOverview(c *gin.Context) {
-	// Use default organization for demo
-	organizationID := "00000000-0000-0000-0000-000000000001"
-
-	dashboard, err := h.service.GetOverview(c.Request.Context(), organizationID)
+	dashboard, err := h.service.GetOverview(c.Request.Context(), organizationID(c))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

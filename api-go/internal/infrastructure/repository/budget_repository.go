@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/infrastructure/tenant"
+	"github.com/lib/pq"
 )
 
 type budgetPeriodRepository struct {
@@ -49,16 +51,16 @@ func (r *budgetPeriodRepository) Create(ctx context.Context, period *domain.Budg
 	return err
 }
 
-func (r *budgetPeriodRepository) GetByID(ctx context.Context, id string) (*domain.BudgetPeriod, error) {
+func (r *budgetPeriodRepository) GetByID(ctx context.Context, organizationID, id string) (*domain.BudgetPeriod, error) {
 	query := `
-		SELECT id, organization_id, name, period_type, start_date, end_date, total_budget, total_allocated, total_spent, status, notes, created_by, created_at, updated_at
+		SELECT id, organization_id, name, period_type, start_date, end_date, total_budget, total_allocated, total_spent, status, COALESCE(notes, ''), created_by, created_at, updated_at
 		FROM budget_periods
-		WHERE id = $1
+		WHERE id = $1 AND organization_id = $2
 	`
 	period := &domain.BudgetPeriod{}
 	var createdBy sql.NullString
 
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
+	err := r.db.QueryRowContext(ctx, query, id, organizationID).Scan(
 		&period.ID,
 		&period.OrganizationID,
 		&period.Name,
@@ -75,7 +77,7 @@ func (r *budgetPeriodRepository) GetByID(ctx context.Context, id string) (*domai
 		&period.UpdatedAt,
 	)
 	if err != nil {
-		return nil, err
+		return nil, tenant.NotFound(err)
 	}
 	if createdBy.Valid {
 		period.CreatedBy = &createdBy.String
@@ -85,7 +87,7 @@ func (r *budgetPeriodRepository) GetByID(ctx context.Context, id string) (*domai
 
 func (r *budgetPeriodRepository) List(ctx context.Context, organizationID string, limit, offset int) ([]*domain.BudgetPeriod, error) {
 	query := `
-		SELECT id, organization_id, name, period_type, start_date, end_date, total_budget, total_allocated, total_spent, status, notes, created_by, created_at, updated_at
+		SELECT id, organization_id, name, period_type, start_date, end_date, total_budget, total_allocated, total_spent, status, COALESCE(notes, ''), created_by, created_at, updated_at
 		FROM budget_periods
 		WHERE organization_id = $1
 		ORDER BY start_date DESC
@@ -134,11 +136,11 @@ func (r *budgetPeriodRepository) Update(ctx context.Context, period *domain.Budg
 		UPDATE budget_periods
 		SET name = $2, period_type = $3, start_date = $4, end_date = $5, total_budget = $6,
 		    total_allocated = $7, total_spent = $8, status = $9, notes = $10, updated_at = $11
-		WHERE id = $1
+		WHERE id = $1 AND organization_id = $12
 	`
 	period.UpdatedAt = time.Now()
 
-	_, err := r.db.ExecContext(ctx, query,
+	result, err := r.db.ExecContext(ctx, query,
 		period.ID,
 		period.Name,
 		period.PeriodType,
@@ -150,13 +152,13 @@ func (r *budgetPeriodRepository) Update(ctx context.Context, period *domain.Budg
 		period.Status,
 		period.Notes,
 		period.UpdatedAt,
+		period.OrganizationID,
 	)
-	return err
+	return tenant.Affected(result, err)
 }
 
-func (r *budgetPeriodRepository) Delete(ctx context.Context, id string) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM budget_periods WHERE id = $1`, id)
-	return err
+func (r *budgetPeriodRepository) Delete(ctx context.Context, organizationID, id string) error {
+	return tenant.Affected(r.db.ExecContext(ctx, `DELETE FROM budget_periods WHERE id = $1 AND organization_id = $2`, id, organizationID))
 }
 
 // ===========================
@@ -171,7 +173,11 @@ func NewBudgetAllocationRepository(db *sql.DB) domain.BudgetAllocationRepository
 	return &budgetAllocationRepository{db: db}
 }
 
-func (r *budgetAllocationRepository) Create(ctx context.Context, alloc *domain.BudgetAllocation) error {
+func (r *budgetAllocationRepository) Create(ctx context.Context, organizationID string, alloc *domain.BudgetAllocation) error {
+	if err := tenant.RequireOwned(ctx, r.db, tenant.BudgetPeriods, organizationID, alloc.PeriodID); err != nil {
+		return err
+	}
+
 	query := `
 		INSERT INTO budget_allocations (id, period_id, channel, channel_category, allocated_amount, spent_amount, forecast_amount, notes, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
@@ -200,14 +206,14 @@ func (r *budgetAllocationRepository) Create(ctx context.Context, alloc *domain.B
 	return err
 }
 
-func (r *budgetAllocationRepository) GetByPeriod(ctx context.Context, periodID string) ([]*domain.BudgetAllocation, error) {
+func (r *budgetAllocationRepository) GetByPeriod(ctx context.Context, organizationID, periodID string) ([]*domain.BudgetAllocation, error) {
 	query := `
-		SELECT id, period_id, channel, channel_category, allocated_amount, spent_amount, forecast_amount, notes, created_at, updated_at
+		SELECT id, period_id, channel, channel_category, allocated_amount, spent_amount, forecast_amount, COALESCE(notes, ''), created_at, updated_at
 		FROM budget_allocations
-		WHERE period_id = $1
+		WHERE period_id = $1 AND period_id IN (SELECT id FROM budget_periods WHERE organization_id = $2)
 		ORDER BY channel
 	`
-	rows, err := r.db.QueryContext(ctx, query, periodID)
+	rows, err := r.db.QueryContext(ctx, query, periodID, organizationID)
 	if err != nil {
 		return nil, err
 	}
@@ -241,16 +247,16 @@ func (r *budgetAllocationRepository) GetByPeriod(ctx context.Context, periodID s
 	return allocs, rows.Err()
 }
 
-func (r *budgetAllocationRepository) GetByID(ctx context.Context, id string) (*domain.BudgetAllocation, error) {
+func (r *budgetAllocationRepository) GetByID(ctx context.Context, organizationID, id string) (*domain.BudgetAllocation, error) {
 	query := `
-		SELECT id, period_id, channel, channel_category, allocated_amount, spent_amount, forecast_amount, notes, created_at, updated_at
+		SELECT id, period_id, channel, channel_category, allocated_amount, spent_amount, forecast_amount, COALESCE(notes, ''), created_at, updated_at
 		FROM budget_allocations
-		WHERE id = $1
+		WHERE id = $1 AND period_id IN (SELECT id FROM budget_periods WHERE organization_id = $2)
 	`
 	a := &domain.BudgetAllocation{}
 	var forecastAmt sql.NullFloat64
 
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
+	err := r.db.QueryRowContext(ctx, query, id, organizationID).Scan(
 		&a.ID,
 		&a.PeriodID,
 		&a.Channel,
@@ -263,7 +269,7 @@ func (r *budgetAllocationRepository) GetByID(ctx context.Context, id string) (*d
 		&a.UpdatedAt,
 	)
 	if err != nil {
-		return nil, err
+		return nil, tenant.NotFound(err)
 	}
 	if forecastAmt.Valid {
 		a.ForecastAmount = &forecastAmt.Float64
@@ -271,12 +277,12 @@ func (r *budgetAllocationRepository) GetByID(ctx context.Context, id string) (*d
 	return a, nil
 }
 
-func (r *budgetAllocationRepository) Update(ctx context.Context, alloc *domain.BudgetAllocation) error {
+func (r *budgetAllocationRepository) Update(ctx context.Context, organizationID string, alloc *domain.BudgetAllocation) error {
 	query := `
 		UPDATE budget_allocations
 		SET channel = $2, channel_category = $3, allocated_amount = $4, spent_amount = $5,
 		    forecast_amount = $6, notes = $7, updated_at = $8
-		WHERE id = $1
+		WHERE id = $1 AND period_id IN (SELECT id FROM budget_periods WHERE organization_id = $9)
 	`
 	alloc.UpdatedAt = time.Now()
 
@@ -285,7 +291,7 @@ func (r *budgetAllocationRepository) Update(ctx context.Context, alloc *domain.B
 		forecastAmt = *alloc.ForecastAmount
 	}
 
-	_, err := r.db.ExecContext(ctx, query,
+	result, err := r.db.ExecContext(ctx, query,
 		alloc.ID,
 		alloc.Channel,
 		alloc.ChannelCategory,
@@ -294,13 +300,13 @@ func (r *budgetAllocationRepository) Update(ctx context.Context, alloc *domain.B
 		forecastAmt,
 		alloc.Notes,
 		alloc.UpdatedAt,
+		organizationID,
 	)
-	return err
+	return tenant.Affected(result, err)
 }
 
-func (r *budgetAllocationRepository) Delete(ctx context.Context, id string) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM budget_allocations WHERE id = $1`, id)
-	return err
+func (r *budgetAllocationRepository) Delete(ctx context.Context, organizationID, id string) error {
+	return tenant.Affected(r.db.ExecContext(ctx, `DELETE FROM budget_allocations WHERE id = $1 AND period_id IN (SELECT id FROM budget_periods WHERE organization_id = $2)`, id, organizationID))
 }
 
 // ===========================
@@ -325,6 +331,9 @@ func (r *budgetTransactionRepository) Create(ctx context.Context, txn *domain.Bu
 
 	var campaignID, allocationID, invoiceNumber, vendor interface{}
 	if txn.CampaignID != nil {
+		if err := tenant.RequireOwned(ctx, r.db, tenant.UnifiedCampaigns, txn.OrganizationID, *txn.CampaignID); err != nil {
+			return err
+		}
 		campaignID = *txn.CampaignID
 	}
 	if txn.AllocationID != nil {
@@ -356,7 +365,7 @@ func (r *budgetTransactionRepository) Create(ctx context.Context, txn *domain.Bu
 
 func (r *budgetTransactionRepository) List(ctx context.Context, organizationID string, limit, offset int) ([]*domain.BudgetTransaction, error) {
 	query := `
-		SELECT id, organization_id, campaign_id, allocation_id, channel, amount, currency, transaction_date, description, invoice_number, vendor, created_at
+		SELECT id, organization_id, campaign_id, allocation_id, channel, amount, currency, transaction_date, COALESCE(description, ''), invoice_number, vendor, created_at
 		FROM budget_transactions
 		WHERE organization_id = $1
 		ORDER BY transaction_date DESC
@@ -420,6 +429,10 @@ func NewBudgetAlertRepository(db *sql.DB) domain.BudgetAlertRepository {
 }
 
 func (r *budgetAlertRepository) Create(ctx context.Context, alert *domain.BudgetAlert) error {
+	if err := tenant.RequireOwned(ctx, r.db, tenant.BudgetPeriods, alert.OrganizationID, alert.PeriodID); err != nil {
+		return err
+	}
+
 	query := `
 		INSERT INTO budget_alerts (id, organization_id, period_id, campaign_id, alert_type, threshold_percent, triggered, triggered_at, notified_users, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
@@ -429,6 +442,9 @@ func (r *budgetAlertRepository) Create(ctx context.Context, alert *domain.Budget
 
 	var campaignID, triggeredAt interface{}
 	if alert.CampaignID != nil {
+		if err := tenant.RequireOwned(ctx, r.db, tenant.UnifiedCampaigns, alert.OrganizationID, *alert.CampaignID); err != nil {
+			return err
+		}
 		campaignID = *alert.CampaignID
 	}
 	if alert.TriggeredAt != nil {
@@ -444,7 +460,7 @@ func (r *budgetAlertRepository) Create(ctx context.Context, alert *domain.Budget
 		alert.ThresholdPercent,
 		alert.Triggered,
 		triggeredAt,
-		alert.NotifiedUsers,
+		pq.Array(alert.NotifiedUsers),
 		alert.CreatedAt,
 	)
 	return err
@@ -480,7 +496,7 @@ func (r *budgetAlertRepository) List(ctx context.Context, organizationID string,
 			&a.ThresholdPercent,
 			&a.Triggered,
 			&triggeredAt,
-			&notifiedUsers,
+			pq.Array(&notifiedUsers),
 			&a.CreatedAt,
 		)
 		if err != nil {
@@ -500,8 +516,7 @@ func (r *budgetAlertRepository) List(ctx context.Context, organizationID string,
 	return alerts, rows.Err()
 }
 
-func (r *budgetAlertRepository) MarkTriggered(ctx context.Context, id string, triggeredAt time.Time) error {
-	query := `UPDATE budget_alerts SET triggered = true, triggered_at = $2 WHERE id = $1`
-	_, err := r.db.ExecContext(ctx, query, id, triggeredAt)
-	return err
+func (r *budgetAlertRepository) MarkTriggered(ctx context.Context, organizationID, id string, triggeredAt time.Time) error {
+	query := `UPDATE budget_alerts SET triggered = true, triggered_at = $2 WHERE id = $1 AND organization_id = $3`
+	return tenant.Affected(r.db.ExecContext(ctx, query, id, triggeredAt, organizationID))
 }

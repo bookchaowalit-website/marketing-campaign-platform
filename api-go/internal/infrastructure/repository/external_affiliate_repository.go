@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/infrastructure/tenant"
 )
 
 // externalAffiliateAccountRepository implements domain.ExternalAffiliateAccountRepository
@@ -67,21 +68,21 @@ func (r *externalAffiliateAccountRepository) Create(ctx context.Context, account
 }
 
 // GetByID retrieves an external affiliate account by ID
-func (r *externalAffiliateAccountRepository) GetByID(ctx context.Context, id string) (*domain.ExternalAffiliateAccount, error) {
+func (r *externalAffiliateAccountRepository) GetByID(ctx context.Context, organizationID, id string) (*domain.ExternalAffiliateAccount, error) {
 	query := `
 		SELECT id, user_id, organization_id, platform, platform_account_id, platform_account_name,
 			platform_username, status, api_key, api_secret, access_token, refresh_token,
 			token_expires_at, auto_sync, sync_interval_minutes, last_sync_at, last_sync_status,
 			last_sync_error, total_earnings, total_orders, total_clicks, total_products,
 			pending_commission, created_at, updated_at
-		FROM external_affiliate_accounts WHERE id = $1
+		FROM external_affiliate_accounts WHERE id = $1 AND organization_id = $2
 	`
 
 	account := &domain.ExternalAffiliateAccount{}
 	var lastSyncAt, tokenExpiresAt sql.NullTime
 	var lastSyncError sql.NullString
 
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
+	err := r.db.QueryRowContext(ctx, query, id, organizationID).Scan(
 		&account.ID,
 		&account.UserID,
 		&account.OrganizationID,
@@ -110,7 +111,7 @@ func (r *externalAffiliateAccountRepository) GetByID(ctx context.Context, id str
 	)
 
 	if err != nil {
-		return nil, err
+		return nil, tenant.NotFound(err)
 	}
 
 	if lastSyncAt.Valid {
@@ -127,21 +128,21 @@ func (r *externalAffiliateAccountRepository) GetByID(ctx context.Context, id str
 }
 
 // GetByUserIDAndPlatform retrieves an external affiliate account by user ID and platform
-func (r *externalAffiliateAccountRepository) GetByUserIDAndPlatform(ctx context.Context, userID string, platform domain.Platform) (*domain.ExternalAffiliateAccount, error) {
+func (r *externalAffiliateAccountRepository) GetByUserIDAndPlatform(ctx context.Context, organizationID, userID string, platform domain.Platform) (*domain.ExternalAffiliateAccount, error) {
 	query := `
 		SELECT id, user_id, organization_id, platform, platform_account_id, platform_account_name,
 			platform_username, status, api_key, api_secret, access_token, refresh_token,
 			token_expires_at, auto_sync, sync_interval_minutes, last_sync_at, last_sync_status,
 			last_sync_error, total_earnings, total_orders, total_clicks, total_products,
 			pending_commission, created_at, updated_at
-		FROM external_affiliate_accounts WHERE user_id = $1 AND platform = $2
+		FROM external_affiliate_accounts WHERE user_id = $1 AND platform = $2 AND organization_id = $3
 	`
 
 	account := &domain.ExternalAffiliateAccount{}
 	var lastSyncAt, tokenExpiresAt sql.NullTime
 	var lastSyncError sql.NullString
 
-	err := r.db.QueryRowContext(ctx, query, userID, platform).Scan(
+	err := r.db.QueryRowContext(ctx, query, userID, platform, organizationID).Scan(
 		&account.ID,
 		&account.UserID,
 		&account.OrganizationID,
@@ -187,16 +188,16 @@ func (r *externalAffiliateAccountRepository) GetByUserIDAndPlatform(ctx context.
 }
 
 // GetAllByUserID retrieves all external affiliate accounts for a user
-func (r *externalAffiliateAccountRepository) GetAllByUserID(ctx context.Context, userID string) ([]*domain.ExternalAffiliateAccount, error) {
+func (r *externalAffiliateAccountRepository) GetAllByUserID(ctx context.Context, organizationID, userID string) ([]*domain.ExternalAffiliateAccount, error) {
 	query := `
 		SELECT id, user_id, organization_id, platform, platform_account_id, platform_account_name,
 			platform_username, status, auto_sync, sync_interval_minutes, last_sync_at, last_sync_status,
 			last_sync_error, total_earnings, total_orders, total_clicks, total_products,
 			pending_commission, created_at, updated_at
-		FROM external_affiliate_accounts WHERE user_id = $1 ORDER BY created_at DESC
+		FROM external_affiliate_accounts WHERE user_id = $1 AND organization_id = $2 ORDER BY created_at DESC
 	`
 
-	rows, err := r.db.QueryContext(ctx, query, userID)
+	rows, err := r.db.QueryContext(ctx, query, userID, organizationID)
 	if err != nil {
 		return nil, err
 	}
@@ -380,8 +381,7 @@ func (r *externalAffiliateAccountRepository) UpdateStats(ctx context.Context, id
 }
 
 // Delete deletes an external affiliate account
-func (r *externalAffiliateAccountRepository) Delete(ctx context.Context, id string) error {
-	query := `DELETE FROM external_affiliate_accounts WHERE id = $1`
-	_, err := r.db.ExecContext(ctx, query, id)
-	return err
+func (r *externalAffiliateAccountRepository) Delete(ctx context.Context, organizationID, id string) error {
+	query := `DELETE FROM external_affiliate_accounts WHERE id = $1 AND organization_id = $2`
+	return tenant.Affected(r.db.ExecContext(ctx, query, id, organizationID))
 }

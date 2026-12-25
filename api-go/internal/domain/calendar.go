@@ -46,10 +46,10 @@ type CalendarView struct {
 // CalendarEventRepository defines the interface for calendar event repository
 type CalendarEventRepository interface {
 	Create(ctx context.Context, event *CalendarEvent) error
-	GetByID(ctx context.Context, id string) (*CalendarEvent, error)
+	GetByID(ctx context.Context, organizationID, id string) (*CalendarEvent, error)
 	List(ctx context.Context, organizationID string, start, end *time.Time, channel, eventType, status *string, limit, offset int) ([]*CalendarEvent, error)
 	Update(ctx context.Context, event *CalendarEvent) error
-	Delete(ctx context.Context, id string) error
+	Delete(ctx context.Context, organizationID, id string) error
 }
 
 // CalendarViewRepository defines the interface for calendar view repository

@@ -49,8 +49,8 @@ func (s *ApprovalService) CreateWorkflow(ctx context.Context, workflow *domain.A
 }
 
 // GetWorkflow retrieves an approval workflow by ID with its steps
-func (s *ApprovalService) GetWorkflow(ctx context.Context, id string) (*domain.ApprovalWorkflow, []*domain.ApprovalStep, error) {
-	workflow, err := s.workflowRepo.GetByID(ctx, id)
+func (s *ApprovalService) GetWorkflow(ctx context.Context, organizationID, id string) (*domain.ApprovalWorkflow, []*domain.ApprovalStep, error) {
+	workflow, err := s.workflowRepo.GetByID(ctx, organizationID, id)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to get workflow: %w", err)
 	}
@@ -74,17 +74,20 @@ func (s *ApprovalService) UpdateWorkflow(ctx context.Context, workflow *domain.A
 }
 
 // DeleteWorkflow deletes an approval workflow and its steps
-func (s *ApprovalService) DeleteWorkflow(ctx context.Context, id string) error {
+func (s *ApprovalService) DeleteWorkflow(ctx context.Context, organizationID, id string) error {
+	if _, err := s.workflowRepo.GetByID(ctx, organizationID, id); err != nil {
+		return err
+	}
 	if err := s.stepRepo.DeleteByWorkflowID(ctx, id); err != nil {
 		return fmt.Errorf("failed to delete steps: %w", err)
 	}
-	return s.workflowRepo.Delete(ctx, id)
+	return s.workflowRepo.Delete(ctx, organizationID, id)
 }
 
 // CreateRequest creates a new approval request
 func (s *ApprovalService) CreateRequest(ctx context.Context, request *domain.ApprovalRequest) error {
 	// Verify the workflow exists
-	_, err := s.workflowRepo.GetByID(ctx, request.WorkflowID)
+	_, err := s.workflowRepo.GetByID(ctx, request.OrganizationID, request.WorkflowID)
 	if err != nil {
 		return fmt.Errorf("workflow not found: %w", err)
 	}
@@ -99,8 +102,8 @@ func (s *ApprovalService) CreateRequest(ctx context.Context, request *domain.App
 }
 
 // GetRequest retrieves an approval request by ID with its responses
-func (s *ApprovalService) GetRequest(ctx context.Context, id string) (*domain.ApprovalRequest, []*domain.ApprovalResponse, error) {
-	request, err := s.requestRepo.GetByID(ctx, id)
+func (s *ApprovalService) GetRequest(ctx context.Context, organizationID, id string) (*domain.ApprovalRequest, []*domain.ApprovalResponse, error) {
+	request, err := s.requestRepo.GetByID(ctx, organizationID, id)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to get request: %w", err)
 	}
@@ -119,9 +122,9 @@ func (s *ApprovalService) ListRequests(ctx context.Context, organizationID strin
 }
 
 // Respond submits a response to an approval request and checks if all required responses are collected
-func (s *ApprovalService) Respond(ctx context.Context, requestID string, approverID string, action string, comments string) (*domain.ApprovalRequest, error) {
+func (s *ApprovalService) Respond(ctx context.Context, organizationID, requestID string, approverID string, action string, comments string) (*domain.ApprovalRequest, error) {
 	// Get the request
-	request, err := s.requestRepo.GetByID(ctx, requestID)
+	request, err := s.requestRepo.GetByID(ctx, organizationID, requestID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get request: %w", err)
 	}
@@ -155,7 +158,7 @@ func (s *ApprovalService) Respond(ctx context.Context, requestID string, approve
 	}
 
 	// Get the workflow to determine approval requirements
-	workflow, err := s.workflowRepo.GetByID(ctx, request.WorkflowID)
+	workflow, err := s.workflowRepo.GetByID(ctx, request.OrganizationID, request.WorkflowID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get workflow: %w", err)
 	}
@@ -213,7 +216,7 @@ func (s *ApprovalService) Respond(ctx context.Context, requestID string, approve
 	}
 
 	if newStatus != "" {
-		if err := s.requestRepo.UpdateStatus(ctx, requestID, newStatus, &now); err != nil {
+		if err := s.requestRepo.UpdateStatus(ctx, organizationID, requestID, newStatus, &now); err != nil {
 			return nil, fmt.Errorf("failed to update request status: %w", err)
 		}
 		request.Status = newStatus

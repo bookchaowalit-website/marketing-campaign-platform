@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/infrastructure/tenant"
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 )
 
 // =====================================================
@@ -104,11 +106,14 @@ func (s *EmailMarketingService) AddSubscriber(ctx context.Context, orgID, email,
 
 	// Add to lists
 	for _, listID := range listIDs {
+		if err := tenant.RequireOwned(ctx, tx, tenant.EmailLists, orgID, listID); err != nil {
+			return nil, err
+		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO email_list_subscribers (list_id, subscriber_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, listID, subscriber.ID)
 		if err != nil {
 			return nil, err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE email_lists SET subscriber_count = subscriber_count + 1 WHERE id = $1`, listID)
+		_, err = tx.ExecContext(ctx, `UPDATE email_lists SET subscriber_count = subscriber_count + 1 WHERE id = $1 AND organization_id = $2`, listID, orgID)
 		if err != nil {
 			return nil, err
 		}
@@ -182,6 +187,9 @@ func (s *EmailMarketingService) CreateCampaign(ctx context.Context, orgID, name,
 
 	// Link lists
 	for _, listID := range listIDs {
+		if err := tenant.RequireOwned(ctx, tx, tenant.EmailLists, orgID, listID); err != nil {
+			return nil, err
+		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO email_campaign_lists (campaign_id, list_id) VALUES ($1, $2)`, campaign.ID, listID)
 		if err != nil {
 			return nil, err
@@ -242,9 +250,6 @@ func NewSocialMediaService(db *sql.DB) *SocialMediaService {
 
 // CreatePost creates a new social media post
 func (s *SocialMediaService) CreatePost(ctx context.Context, orgID, content string, mediaURLs []string, hashtags []string) (*domain.SocialPost, error) {
-	mediaJSON, _ := json.Marshal(mediaURLs)
-	hashtagsJSON, _ := json.Marshal(hashtags)
-
 	post := &domain.SocialPost{
 		ID:             uuid.New().String(),
 		OrganizationID: orgID,
@@ -258,7 +263,7 @@ func (s *SocialMediaService) CreatePost(ctx context.Context, orgID, content stri
 
 	query := `INSERT INTO social_posts (id, organization_id, content, media_urls, hashtags, status, created_at, updated_at)
 	          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`
-	_, err := s.db.ExecContext(ctx, query, post.ID, post.OrganizationID, post.Content, mediaJSON, hashtagsJSON, post.Status, post.CreatedAt, post.UpdatedAt)
+	_, err := s.db.ExecContext(ctx, query, post.ID, post.OrganizationID, post.Content, pq.Array(mediaURLs), pq.Array(hashtags), post.Status, post.CreatedAt, post.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -267,7 +272,7 @@ func (s *SocialMediaService) CreatePost(ctx context.Context, orgID, content stri
 }
 
 // SchedulePost schedules a post for publishing
-func (s *SocialMediaService) SchedulePost(ctx context.Context, postID, accountID string, scheduledTime time.Time) error {
+func (s *SocialMediaService) SchedulePost(ctx context.Context, orgID, postID, accountID string, scheduledTime time.Time) error {
 	schedule := &domain.SocialPostSchedule{
 		ID:            uuid.New().String(),
 		PostID:        postID,
@@ -284,6 +289,13 @@ func (s *SocialMediaService) SchedulePost(ctx context.Context, postID, accountID
 	}
 	defer tx.Rollback()
 
+	if err := tenant.RequireOwned(ctx, tx, tenant.SocialPosts, orgID, postID); err != nil {
+		return err
+	}
+	if err := tenant.RequireOwned(ctx, tx, tenant.SocialAccounts, orgID, accountID); err != nil {
+		return err
+	}
+
 	query := `INSERT INTO social_post_schedules (id, post_id, account_id, scheduled_time, status, created_at, updated_at)
 	          VALUES ($1, $2, $3, $4, $5, $6, $7)`
 	_, err = tx.ExecContext(ctx, query, schedule.ID, schedule.PostID, schedule.AccountID, schedule.ScheduledTime, schedule.Status, schedule.CreatedAt, schedule.UpdatedAt)
@@ -291,7 +303,7 @@ func (s *SocialMediaService) SchedulePost(ctx context.Context, postID, accountID
 		return err
 	}
 
-	_, err = tx.ExecContext(ctx, `UPDATE social_posts SET status = 'scheduled', updated_at = $1 WHERE id = $2`, time.Now(), postID)
+	_, err = tx.ExecContext(ctx, `UPDATE social_posts SET status = 'scheduled', updated_at = $1 WHERE id = $2 AND organization_id = $3`, time.Now(), postID, orgID)
 	if err != nil {
 		return err
 	}
@@ -319,17 +331,15 @@ func (s *SocialMediaService) GetPosts(ctx context.Context, orgID string, limit, 
 	posts := make([]map[string]interface{}, 0)
 	for rows.Next() {
 		var id, content, status string
-		var mediaURLs, hashtags, schedules []byte
+		var mediaURLsList, hashtagsList []string
+		var schedules []byte
 		var createdAt time.Time
-		err := rows.Scan(&id, &content, &mediaURLs, &hashtags, &status, &createdAt, &schedules)
+		err := rows.Scan(&id, &content, pq.Array(&mediaURLsList), pq.Array(&hashtagsList), &status, &createdAt, &schedules)
 		if err != nil {
 			return nil, err
 		}
 
-		var mediaURLsList, hashtagsList []string
 		var schedulesList []map[string]interface{}
-		json.Unmarshal(mediaURLs, &mediaURLsList)
-		json.Unmarshal(hashtags, &hashtagsList)
 		json.Unmarshal(schedules, &schedulesList)
 
 		posts = append(posts, map[string]interface{}{
@@ -410,6 +420,10 @@ func (s *LandingPageService) GetPages(ctx context.Context, orgID string, limit, 
 
 // CreateLead creates a new lead from a landing page
 func (s *LandingPageService) CreateLead(ctx context.Context, orgID, pageID, email, firstName, lastName, phone string, customData map[string]interface{}) (*domain.LandingPageLead, error) {
+	if err := tenant.RequireOwned(ctx, s.db, tenant.LandingPages, orgID, pageID); err != nil {
+		return nil, err
+	}
+
 	customDataJSON, _ := json.Marshal(customData)
 
 	lead := &domain.LandingPageLead{
@@ -434,7 +448,7 @@ func (s *LandingPageService) CreateLead(ctx context.Context, orgID, pageID, emai
 	}
 
 	// Update page conversion count
-	s.db.ExecContext(ctx, `UPDATE landing_pages SET conversion_count = conversion_count + 1 WHERE id = $1`, pageID)
+	s.db.ExecContext(ctx, `UPDATE landing_pages SET conversion_count = conversion_count + 1 WHERE id = $1 AND organization_id = $2`, pageID, orgID)
 
 	return lead, nil
 }
@@ -518,8 +532,6 @@ func NewInfluencerService(db *sql.DB) *InfluencerService {
 
 // CreateInfluencer creates a new influencer
 func (s *InfluencerService) CreateInfluencer(ctx context.Context, orgID, name, email, category string, niches []string) (*domain.Influencer, error) {
-	nichesJSON, _ := json.Marshal(niches)
-
 	influencer := &domain.Influencer{
 		ID:             uuid.New().String(),
 		OrganizationID: orgID,
@@ -534,7 +546,7 @@ func (s *InfluencerService) CreateInfluencer(ctx context.Context, orgID, name, e
 
 	query := `INSERT INTO influencers (id, organization_id, name, email, category, niches, status, created_at, updated_at)
 	          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`
-	_, err := s.db.ExecContext(ctx, query, influencer.ID, influencer.OrganizationID, influencer.Name, influencer.Email, influencer.Category, nichesJSON, influencer.Status, influencer.CreatedAt, influencer.UpdatedAt)
+	_, err := s.db.ExecContext(ctx, query, influencer.ID, influencer.OrganizationID, influencer.Name, influencer.Email, influencer.Category, pq.Array(niches), influencer.Status, influencer.CreatedAt, influencer.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -556,12 +568,10 @@ func (s *InfluencerService) GetInfluencers(ctx context.Context, orgID string, li
 	influencers := make([]*domain.Influencer, 0)
 	for rows.Next() {
 		inf := &domain.Influencer{}
-		var nichesJSON []byte
-		err := rows.Scan(&inf.ID, &inf.OrganizationID, &inf.Name, &inf.Email, &inf.Category, &nichesJSON, &inf.Status, &inf.Rating, &inf.TotalCollaborations, &inf.CreatedAt)
+		err := rows.Scan(&inf.ID, &inf.OrganizationID, &inf.Name, &inf.Email, &inf.Category, pq.Array(&inf.Niches), &inf.Status, &inf.Rating, &inf.TotalCollaborations, &inf.CreatedAt)
 		if err != nil {
 			return nil, err
 		}
-		json.Unmarshal(nichesJSON, &inf.Niches)
 		influencers = append(influencers, inf)
 	}
 

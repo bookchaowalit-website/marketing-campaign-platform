@@ -67,35 +67,35 @@ func (s *ExternalAffiliateService) ConnectPlatform(ctx context.Context, userID, 
 }
 
 // DisconnectPlatform disconnects a platform account
-func (s *ExternalAffiliateService) DisconnectPlatform(ctx context.Context, accountID string) error {
-	account, err := s.accountRepo.GetByID(ctx, accountID)
+func (s *ExternalAffiliateService) DisconnectPlatform(ctx context.Context, organizationID, accountID string) error {
+	account, err := s.accountRepo.GetByID(ctx, organizationID, accountID)
 	if err != nil {
 		return err
 	}
 
 	integration, ok := s.integrations[account.Platform]
 	if ok {
-		if err := integration.Disconnect(ctx, accountID); err != nil {
+		if err := integration.Disconnect(ctx, account); err != nil {
 			// Log but don't fail
 		}
 	}
 
-	return s.accountRepo.Delete(ctx, accountID)
+	return s.accountRepo.Delete(ctx, organizationID, accountID)
 }
 
 // GetConnectedAccounts retrieves all connected accounts for a user
-func (s *ExternalAffiliateService) GetConnectedAccounts(ctx context.Context, userID string) ([]*domain.ExternalAffiliateAccount, error) {
-	return s.accountRepo.GetAllByUserID(ctx, userID)
+func (s *ExternalAffiliateService) GetConnectedAccounts(ctx context.Context, organizationID, userID string) ([]*domain.ExternalAffiliateAccount, error) {
+	return s.accountRepo.GetAllByUserID(ctx, organizationID, userID)
 }
 
 // GetAccount retrieves an account by ID
-func (s *ExternalAffiliateService) GetAccount(ctx context.Context, accountID string) (*domain.ExternalAffiliateAccount, error) {
-	return s.accountRepo.GetByID(ctx, accountID)
+func (s *ExternalAffiliateService) GetAccount(ctx context.Context, organizationID, accountID string) (*domain.ExternalAffiliateAccount, error) {
+	return s.accountRepo.GetByID(ctx, organizationID, accountID)
 }
 
 // SyncAccount triggers a sync for an account
-func (s *ExternalAffiliateService) SyncAccount(ctx context.Context, accountID string, syncType string) error {
-	account, err := s.accountRepo.GetByID(ctx, accountID)
+func (s *ExternalAffiliateService) SyncAccount(ctx context.Context, organizationID, accountID string, syncType string) error {
+	account, err := s.accountRepo.GetByID(ctx, organizationID, accountID)
 	if err != nil {
 		return err
 	}
@@ -121,9 +121,9 @@ func (s *ExternalAffiliateService) SyncAccount(ctx context.Context, accountID st
 }
 
 // GetUnifiedDashboard retrieves a unified dashboard for all connected platforms
-func (s *ExternalAffiliateService) GetUnifiedDashboard(ctx context.Context, userID string) (*domain.UnifiedAffiliateDashboard, error) {
+func (s *ExternalAffiliateService) GetUnifiedDashboard(ctx context.Context, organizationID, userID string) (*domain.UnifiedAffiliateDashboard, error) {
 	// Get all connected accounts
-	accounts, err := s.accountRepo.GetAllByUserID(ctx, userID)
+	accounts, err := s.accountRepo.GetAllByUserID(ctx, organizationID, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +175,7 @@ func (s *ExternalAffiliateService) GetUnifiedDashboard(ctx context.Context, user
 	}
 
 	// Get recent orders
-	recentOrders, err := s.orderRepo.GetRecentByUserID(ctx, userID, 10)
+	recentOrders, err := s.orderRepo.GetRecentByUserID(ctx, organizationID, userID, 10)
 	if err == nil {
 		for _, order := range recentOrders {
 			dashboard.RecentOrders = append(dashboard.RecentOrders, *order)
@@ -183,7 +183,7 @@ func (s *ExternalAffiliateService) GetUnifiedDashboard(ctx context.Context, user
 	}
 
 	// Get top products
-	topProducts, err := s.productRepo.GetTopProducts(ctx, userID, 10)
+	topProducts, err := s.productRepo.GetTopProducts(ctx, organizationID, userID, 10)
 	if err == nil {
 		for _, product := range topProducts {
 			dashboard.TopProducts = append(dashboard.TopProducts, *product)
@@ -193,7 +193,7 @@ func (s *ExternalAffiliateService) GetUnifiedDashboard(ctx context.Context, user
 	// Get earnings trend (last 30 days)
 	endDate := time.Now()
 	startDate := endDate.AddDate(0, 0, -30)
-	earningsTrend, err := s.earningsRepo.GetByUserIDAndDateRange(ctx, userID, startDate, endDate)
+	earningsTrend, err := s.earningsRepo.GetByUserIDAndDateRange(ctx, organizationID, userID, startDate, endDate)
 	if err == nil {
 		// Group by date
 		dateEarnings := make(map[time.Time]*domain.DailyEarnings)
@@ -225,8 +225,8 @@ func (s *ExternalAffiliateService) GetUnifiedDashboard(ctx context.Context, user
 }
 
 // GetPlatformStats retrieves stats for a specific platform
-func (s *ExternalAffiliateService) GetPlatformStats(ctx context.Context, userID string, platform domain.Platform) (*domain.PlatformStats, error) {
-	accounts, err := s.accountRepo.GetAllByUserID(ctx, userID)
+func (s *ExternalAffiliateService) GetPlatformStats(ctx context.Context, organizationID, userID string, platform domain.Platform) (*domain.PlatformStats, error) {
+	accounts, err := s.accountRepo.GetAllByUserID(ctx, organizationID, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -257,23 +257,32 @@ func (s *ExternalAffiliateService) GetPlatformStats(ctx context.Context, userID 
 }
 
 // GetProducts retrieves products for an account
-func (s *ExternalAffiliateService) GetProducts(ctx context.Context, accountID string, limit, offset int) ([]*domain.ExternalAffiliateProduct, error) {
+func (s *ExternalAffiliateService) GetProducts(ctx context.Context, organizationID, accountID string, limit, offset int) ([]*domain.ExternalAffiliateProduct, error) {
+	if _, err := s.accountRepo.GetByID(ctx, organizationID, accountID); err != nil {
+		return nil, err
+	}
 	return s.productRepo.GetAllByAccountID(ctx, accountID, limit, offset)
 }
 
 // GetOrders retrieves orders for an account
-func (s *ExternalAffiliateService) GetOrders(ctx context.Context, accountID string, limit, offset int) ([]*domain.ExternalAffiliateOrder, error) {
+func (s *ExternalAffiliateService) GetOrders(ctx context.Context, organizationID, accountID string, limit, offset int) ([]*domain.ExternalAffiliateOrder, error) {
+	if _, err := s.accountRepo.GetByID(ctx, organizationID, accountID); err != nil {
+		return nil, err
+	}
 	return s.orderRepo.GetAllByAccountID(ctx, accountID, limit, offset)
 }
 
 // GetSyncLogs retrieves sync logs for an account
-func (s *ExternalAffiliateService) GetSyncLogs(ctx context.Context, accountID string, limit int) ([]*domain.ExternalAffiliateSyncLog, error) {
+func (s *ExternalAffiliateService) GetSyncLogs(ctx context.Context, organizationID, accountID string, limit int) ([]*domain.ExternalAffiliateSyncLog, error) {
+	if _, err := s.accountRepo.GetByID(ctx, organizationID, accountID); err != nil {
+		return nil, err
+	}
 	return s.syncLogRepo.GetRecentByAccountID(ctx, accountID, limit)
 }
 
 // GenerateAffiliateLink generates an affiliate link for a product
-func (s *ExternalAffiliateService) GenerateAffiliateLink(ctx context.Context, accountID, productURL string) (string, error) {
-	account, err := s.accountRepo.GetByID(ctx, accountID)
+func (s *ExternalAffiliateService) GenerateAffiliateLink(ctx context.Context, organizationID, accountID, productURL string) (string, error) {
+	account, err := s.accountRepo.GetByID(ctx, organizationID, accountID)
 	if err != nil {
 		return "", err
 	}

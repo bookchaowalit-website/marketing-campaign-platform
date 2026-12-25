@@ -22,9 +22,6 @@ func NewCampaignHandler(service *service.CampaignService) *CampaignHandler {
 	return &CampaignHandler{service: service}
 }
 
-// Default organization ID for demo purposes
-const defaultOrganizationID = "00000000-0000-0000-0000-000000000001"
-
 // CreateCampaign handles POST /api/v1/campaigns
 func (h *CampaignHandler) CreateCampaign(c *gin.Context) {
 	var req dto.CreateCampaignRequest
@@ -41,7 +38,7 @@ func (h *CampaignHandler) CreateCampaign(c *gin.Context) {
 
 	campaign := &domain.Campaign{
 		ID:             uuid.New().String(),
-		OrganizationID: defaultOrganizationID,
+		OrganizationID: organizationID(c),
 		Name:           req.Name,
 		Type:           req.Type,
 		Status:         "draft",
@@ -65,9 +62,9 @@ func (h *CampaignHandler) CreateCampaign(c *gin.Context) {
 func (h *CampaignHandler) GetCampaign(c *gin.Context) {
 	id := c.Param("id")
 
-	campaign, err := h.service.GetCampaign(c.Request.Context(), id)
+	campaign, err := h.service.GetCampaign(c.Request.Context(), organizationID(c), id)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Campaign not found"})
+		respondError(c, err, "Campaign not found")
 		return
 	}
 
@@ -102,7 +99,7 @@ func (h *CampaignHandler) GetAllCampaigns(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
 
-	campaigns, err := h.service.GetAllCampaigns(c.Request.Context(), defaultOrganizationID, limit, offset)
+	campaigns, err := h.service.GetAllCampaigns(c.Request.Context(), organizationID(c), limit, offset)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -136,9 +133,9 @@ func (h *CampaignHandler) GetAllCampaigns(c *gin.Context) {
 func (h *CampaignHandler) UpdateCampaign(c *gin.Context) {
 	id := c.Param("id")
 
-	campaign, err := h.service.GetCampaign(c.Request.Context(), id)
+	campaign, err := h.service.GetCampaign(c.Request.Context(), organizationID(c), id)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Campaign not found"})
+		respondError(c, err, "Campaign not found")
 		return
 	}
 
@@ -168,7 +165,7 @@ func (h *CampaignHandler) UpdateCampaign(c *gin.Context) {
 	campaign.Conversions = req.Conversions
 
 	if err := h.service.UpdateCampaign(c.Request.Context(), campaign); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "Campaign not found")
 		return
 	}
 
@@ -179,8 +176,8 @@ func (h *CampaignHandler) UpdateCampaign(c *gin.Context) {
 func (h *CampaignHandler) DeleteCampaign(c *gin.Context) {
 	id := c.Param("id")
 
-	if err := h.service.DeleteCampaign(c.Request.Context(), id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	if err := h.service.DeleteCampaign(c.Request.Context(), organizationID(c), id); err != nil {
+		respondError(c, err, "Campaign not found")
 		return
 	}
 
@@ -191,8 +188,8 @@ func (h *CampaignHandler) DeleteCampaign(c *gin.Context) {
 func (h *CampaignHandler) PauseCampaign(c *gin.Context) {
 	id := c.Param("id")
 
-	if err := h.service.PauseCampaign(c.Request.Context(), id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	if err := h.service.PauseCampaign(c.Request.Context(), organizationID(c), id); err != nil {
+		respondError(c, err, "Campaign not found")
 		return
 	}
 
@@ -203,8 +200,8 @@ func (h *CampaignHandler) PauseCampaign(c *gin.Context) {
 func (h *CampaignHandler) ActivateCampaign(c *gin.Context) {
 	id := c.Param("id")
 
-	if err := h.service.ActivateCampaign(c.Request.Context(), id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	if err := h.service.ActivateCampaign(c.Request.Context(), organizationID(c), id); err != nil {
+		respondError(c, err, "Campaign not found")
 		return
 	}
 

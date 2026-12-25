@@ -26,8 +26,8 @@ type UnifiedCampaign struct {
 	TargetAudience   string    `json:"target_audience,omitempty"`
 	Geography        []string  `json:"geography,omitempty"`
 	Status           string    `json:"status"`
-	StartDate        time.Time `json:"start_date,omitempty"`
-	EndDate          time.Time `json:"end_date,omitempty"`
+	StartDate        *time.Time `json:"start_date,omitempty"`
+	EndDate          *time.Time `json:"end_date,omitempty"`
 	Timezone         string    `json:"timezone"`
 	UTMSource        string    `json:"utm_source,omitempty"`
 	UTMMedium        string    `json:"utm_medium,omitempty"`
@@ -36,7 +36,7 @@ type UnifiedCampaign struct {
 	CreativeBrief    string    `json:"creative_brief,omitempty"`
 	ApprovalStatus   string    `json:"approval_status"`
 	ApprovedBy       *string   `json:"approved_by,omitempty"`
-	ApprovedAt       time.Time `json:"approved_at,omitempty"`
+	ApprovedAt       *time.Time `json:"approved_at,omitempty"`
 	RejectionReason  string    `json:"rejection_reason,omitempty"`
 	Impressions      int64     `json:"impressions"`
 	Clicks           int64     `json:"clicks"`
@@ -94,11 +94,11 @@ var ValidChannelCategories = map[string]bool{
 // UnifiedCampaignRepository defines the interface for unified campaigns
 type UnifiedCampaignRepository interface {
 	Create(c *UnifiedCampaign) error
-	GetByID(id string) (*UnifiedCampaign, error)
+	GetByID(organizationID, id string) (*UnifiedCampaign, error)
 	List(orgID, channel, status string, limit, offset int) ([]*UnifiedCampaign, int, error)
 	Update(c *UnifiedCampaign) error
-	Delete(id string) error
-	SubmitForApproval(id string) error
-	Approve(id, approverID string) error
-	Reject(id, reason string) error
+	Delete(organizationID, id string) error
+	SubmitForApproval(organizationID, id string) error
+	Approve(organizationID, id, approverID string) error
+	Reject(organizationID, id, reason string) error
 }

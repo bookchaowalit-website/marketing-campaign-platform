@@ -39,8 +39,13 @@ func (h *UnifiedCampaignHandler) CreateCampaign(c *gin.Context) {
 		return
 	}
 
-	orgID := c.GetString("organization_id")
+	orgID := organizationID(c)
 	userID := c.GetString("user_id")
+
+	timezone := req.Timezone
+	if timezone == "" {
+		timezone = "UTC"
+	}
 
 	campaign := &domain.UnifiedCampaign{
 		OrganizationID:  orgID,
@@ -51,7 +56,7 @@ func (h *UnifiedCampaignHandler) CreateCampaign(c *gin.Context) {
 		Budget:          req.Budget,
 		TargetAudience:  req.TargetAudience,
 		Status:          "draft",
-		Timezone:        req.Timezone,
+		Timezone:        timezone,
 		TrackingURL:     req.TrackingURL,
 		CreativeBrief:   req.CreativeBrief,
 		OwnerID:         userID,
@@ -67,7 +72,7 @@ func (h *UnifiedCampaignHandler) CreateCampaign(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "Campaign group not found")
 		return
 	}
 
@@ -77,9 +82,9 @@ func (h *UnifiedCampaignHandler) CreateCampaign(c *gin.Context) {
 // GetCampaign handles GET /api/v1/unified-campaigns/:id
 func (h *UnifiedCampaignHandler) GetCampaign(c *gin.Context) {
 	id := c.Param("id")
-	campaign, err := h.svc.GetCampaign(c.Request.Context(), id)
+	campaign, err := h.svc.GetCampaign(c.Request.Context(), organizationID(c), id)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Campaign not found"})
+		respondError(c, err, "Campaign not found")
 		return
 	}
 	c.JSON(http.StatusOK, campaign)
@@ -87,7 +92,7 @@ func (h *UnifiedCampaignHandler) GetCampaign(c *gin.Context) {
 
 // ListCampaigns handles GET /api/v1/unified-campaigns
 func (h *UnifiedCampaignHandler) ListCampaigns(c *gin.Context) {
-	orgID := c.GetString("organization_id")
+	orgID := organizationID(c)
 	channel := c.Query("channel")
 	status := c.Query("status")
 	limit := 50
@@ -110,9 +115,9 @@ func (h *UnifiedCampaignHandler) ListCampaigns(c *gin.Context) {
 // UpdateCampaign handles PUT /api/v1/unified-campaigns/:id
 func (h *UnifiedCampaignHandler) UpdateCampaign(c *gin.Context) {
 	id := c.Param("id")
-	existing, err := h.svc.GetCampaign(c.Request.Context(), id)
+	existing, err := h.svc.GetCampaign(c.Request.Context(), organizationID(c), id)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Campaign not found"})
+		respondError(c, err, "Campaign not found")
 		return
 	}
 
@@ -130,7 +135,7 @@ func (h *UnifiedCampaignHandler) UpdateCampaign(c *gin.Context) {
 	existing.CreativeBrief = req.CreativeBrief
 
 	if err := h.svc.UpdateCampaign(c.Request.Context(), existing); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "Campaign not found")
 		return
 	}
 
@@ -140,8 +145,8 @@ func (h *UnifiedCampaignHandler) UpdateCampaign(c *gin.Context) {
 // DeleteCampaign handles DELETE /api/v1/unified-campaigns/:id
 func (h *UnifiedCampaignHandler) DeleteCampaign(c *gin.Context) {
 	id := c.Param("id")
-	if err := h.svc.DeleteCampaign(c.Request.Context(), id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	if err := h.svc.DeleteCampaign(c.Request.Context(), organizationID(c), id); err != nil {
+		respondError(c, err, "Campaign not found")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "Campaign deleted"})
@@ -150,8 +155,8 @@ func (h *UnifiedCampaignHandler) DeleteCampaign(c *gin.Context) {
 // SubmitForApproval handles POST /api/v1/unified-campaigns/:id/submit
 func (h *UnifiedCampaignHandler) SubmitForApproval(c *gin.Context) {
 	id := c.Param("id")
-	if err := h.svc.SubmitForApproval(c.Request.Context(), id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	if err := h.svc.SubmitForApproval(c.Request.Context(), organizationID(c), id); err != nil {
+		respondError(c, err, "Campaign not found")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "Submitted for approval"})
@@ -161,8 +166,8 @@ func (h *UnifiedCampaignHandler) SubmitForApproval(c *gin.Context) {
 func (h *UnifiedCampaignHandler) ApproveCampaign(c *gin.Context) {
 	id := c.Param("id")
 	approverID := c.GetString("user_id")
-	if err := h.svc.ApproveCampaign(c.Request.Context(), id, approverID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	if err := h.svc.ApproveCampaign(c.Request.Context(), organizationID(c), id, approverID); err != nil {
+		respondError(c, err, "Campaign not found")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "Campaign approved"})
@@ -175,8 +180,8 @@ func (h *UnifiedCampaignHandler) RejectCampaign(c *gin.Context) {
 		Reason string `json:"reason"`
 	}
 	c.ShouldBindJSON(&req)
-	if err := h.svc.RejectCampaign(c.Request.Context(), id, req.Reason); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	if err := h.svc.RejectCampaign(c.Request.Context(), organizationID(c), id, req.Reason); err != nil {
+		respondError(c, err, "Campaign not found")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "Campaign rejected"})

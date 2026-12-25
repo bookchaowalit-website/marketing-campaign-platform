@@ -148,7 +148,7 @@ func (r *externalAffiliateProductRepository) GetAllByAccountID(ctx context.Conte
 }
 
 // GetTopProducts retrieves top performing products for a user
-func (r *externalAffiliateProductRepository) GetTopProducts(ctx context.Context, userID string, limit int) ([]*domain.ExternalAffiliateProduct, error) {
+func (r *externalAffiliateProductRepository) GetTopProducts(ctx context.Context, organizationID, userID string, limit int) ([]*domain.ExternalAffiliateProduct, error) {
 	query := `
 		SELECT p.id, p.account_id, p.platform, p.product_id, p.product_name, p.product_url, p.product_image_url,
 			p.category, p.brand, p.original_price, p.sale_price, p.currency, p.commission_rate, p.commission_type,
@@ -156,12 +156,12 @@ func (r *externalAffiliateProductRepository) GetTopProducts(ctx context.Context,
 			p.created_at, p.updated_at
 		FROM external_affiliate_products p
 		JOIN external_affiliate_accounts a ON p.account_id = a.id
-		WHERE a.user_id = $1
+		WHERE a.user_id = $1 AND a.organization_id = $3
 		ORDER BY p.total_earnings DESC
 		LIMIT $2
 	`
 
-	rows, err := r.db.QueryContext(ctx, query, userID, limit)
+	rows, err := r.db.QueryContext(ctx, query, userID, limit, organizationID)
 	if err != nil {
 		return nil, err
 	}

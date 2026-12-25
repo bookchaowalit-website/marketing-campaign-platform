@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/infrastructure/tenant"
 	"github.com/google/uuid"
 )
 
@@ -56,17 +57,17 @@ func (r *campaignRepository) Create(ctx context.Context, campaign *domain.Campai
 }
 
 // GetByID retrieves a campaign by ID
-func (r *campaignRepository) GetByID(ctx context.Context, id string) (*domain.Campaign, error) {
+func (r *campaignRepository) GetByID(ctx context.Context, organizationID, id string) (*domain.Campaign, error) {
 	query := `
 		SELECT id, organization_id, name, type, status, budget, spent, impressions, clicks, conversions, start_date, end_date, created_at, updated_at
 		FROM campaigns
-		WHERE id = $1
+		WHERE id = $1 AND organization_id = $2
 	`
 
 	campaign := &domain.Campaign{}
 	var endDate sql.NullTime
 
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
+	err := r.db.QueryRowContext(ctx, query, id, organizationID).Scan(
 		&campaign.ID,
 		&campaign.OrganizationID,
 		&campaign.Name,
@@ -84,7 +85,7 @@ func (r *campaignRepository) GetByID(ctx context.Context, id string) (*domain.Ca
 	)
 
 	if err != nil {
-		return nil, err
+		return nil, tenant.NotFound(err)
 	}
 
 	if endDate.Valid {
@@ -152,7 +153,7 @@ func (r *campaignRepository) Update(ctx context.Context, campaign *domain.Campai
 		SET name = $2, type = $3, status = $4, budget = $5, spent = $6,
 		    impressions = $7, clicks = $8, conversions = $9, start_date = $10,
 		    end_date = $11, updated_at = $12
-		WHERE id = $1
+		WHERE id = $1 AND organization_id = $13
 	`
 
 	campaign.UpdatedAt = time.Now()
@@ -162,7 +163,7 @@ func (r *campaignRepository) Update(ctx context.Context, campaign *domain.Campai
 		endDate = *campaign.EndDate
 	}
 
-	_, err := r.db.ExecContext(ctx, query,
+	result, err := r.db.ExecContext(ctx, query,
 		campaign.ID,
 		campaign.Name,
 		campaign.Type,
@@ -175,16 +176,16 @@ func (r *campaignRepository) Update(ctx context.Context, campaign *domain.Campai
 		campaign.StartDate,
 		endDate,
 		campaign.UpdatedAt,
+		campaign.OrganizationID,
 	)
 
-	return err
+	return tenant.Affected(result, err)
 }
 
 // Delete deletes a campaign
-func (r *campaignRepository) Delete(ctx context.Context, id string) error {
-	query := `DELETE FROM campaigns WHERE id = $1`
-	_, err := r.db.ExecContext(ctx, query, id)
-	return err
+func (r *campaignRepository) Delete(ctx context.Context, organizationID, id string) error {
+	query := `DELETE FROM campaigns WHERE id = $1 AND organization_id = $2`
+	return tenant.Affected(r.db.ExecContext(ctx, query, id, organizationID))
 }
 
 // GetByStatus retrieves campaigns by status for an organization

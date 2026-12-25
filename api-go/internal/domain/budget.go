@@ -70,19 +70,19 @@ type BudgetAlert struct {
 // BudgetPeriodRepository defines the interface for budget period repository
 type BudgetPeriodRepository interface {
 	Create(ctx context.Context, period *BudgetPeriod) error
-	GetByID(ctx context.Context, id string) (*BudgetPeriod, error)
+	GetByID(ctx context.Context, organizationID, id string) (*BudgetPeriod, error)
 	List(ctx context.Context, organizationID string, limit, offset int) ([]*BudgetPeriod, error)
 	Update(ctx context.Context, period *BudgetPeriod) error
-	Delete(ctx context.Context, id string) error
+	Delete(ctx context.Context, organizationID, id string) error
 }
 
 // BudgetAllocationRepository defines the interface for budget allocation repository
 type BudgetAllocationRepository interface {
-	Create(ctx context.Context, alloc *BudgetAllocation) error
-	GetByPeriod(ctx context.Context, periodID string) ([]*BudgetAllocation, error)
-	GetByID(ctx context.Context, id string) (*BudgetAllocation, error)
-	Update(ctx context.Context, alloc *BudgetAllocation) error
-	Delete(ctx context.Context, id string) error
+	Create(ctx context.Context, organizationID string, alloc *BudgetAllocation) error
+	GetByPeriod(ctx context.Context, organizationID, periodID string) ([]*BudgetAllocation, error)
+	GetByID(ctx context.Context, organizationID, id string) (*BudgetAllocation, error)
+	Update(ctx context.Context, organizationID string, alloc *BudgetAllocation) error
+	Delete(ctx context.Context, organizationID, id string) error
 }
 
 // BudgetTransactionRepository defines the interface for budget transaction repository
@@ -95,5 +95,5 @@ type BudgetTransactionRepository interface {
 type BudgetAlertRepository interface {
 	Create(ctx context.Context, alert *BudgetAlert) error
 	List(ctx context.Context, organizationID string, limit, offset int) ([]*BudgetAlert, error)
-	MarkTriggered(ctx context.Context, id string, triggeredAt time.Time) error
+	MarkTriggered(ctx context.Context, organizationID, id string, triggeredAt time.Time) error
 }

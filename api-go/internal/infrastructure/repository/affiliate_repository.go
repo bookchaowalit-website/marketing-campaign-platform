@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/infrastructure/tenant"
 )
 
 // affiliateRepository implements domain.AffiliateRepository
@@ -63,20 +64,33 @@ func (r *affiliateRepository) Create(ctx context.Context, affiliate *domain.Affi
 }
 
 // GetByID retrieves an affiliate by ID
-func (r *affiliateRepository) GetByID(ctx context.Context, id string) (*domain.Affiliate, error) {
-	query := `
+func (r *affiliateRepository) GetByID(ctx context.Context, organizationID, id string) (*domain.Affiliate, error) {
+	return r.getOne(ctx, `
+		SELECT id, user_id, organization_id, affiliate_code, status, commission_rate, commission_type,
+			fixed_commission_amount, total_clicks, total_signups, total_conversions, total_earnings,
+			total_paid, balance, minimum_payout, paypal_email, bank_name, bank_account, bank_routing,
+			tax_id, website, description, created_at, updated_at, approved_at, approved_by
+		FROM affiliates WHERE id = $1 AND organization_id = $2
+	`, id, organizationID)
+}
+
+// GetByIDForTracking retrieves the affiliate that a stored referral points at.
+func (r *affiliateRepository) GetByIDForTracking(ctx context.Context, id string) (*domain.Affiliate, error) {
+	return r.getOne(ctx, `
 		SELECT id, user_id, organization_id, affiliate_code, status, commission_rate, commission_type,
 			fixed_commission_amount, total_clicks, total_signups, total_conversions, total_earnings,
 			total_paid, balance, minimum_payout, paypal_email, bank_name, bank_account, bank_routing,
 			tax_id, website, description, created_at, updated_at, approved_at, approved_by
 		FROM affiliates WHERE id = $1
-	`
+	`, id)
+}
 
+func (r *affiliateRepository) getOne(ctx context.Context, query string, args ...interface{}) (*domain.Affiliate, error) {
 	affiliate := &domain.Affiliate{}
 	var approvedAt sql.NullTime
 	var approvedBy sql.NullString
 
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
+	err := r.db.QueryRowContext(ctx, query, args...).Scan(
 		&affiliate.ID,
 		&affiliate.UserID,
 		&affiliate.OrganizationID,
@@ -106,7 +120,7 @@ func (r *affiliateRepository) GetByID(ctx context.Context, id string) (*domain.A
 	)
 
 	if err != nil {
-		return nil, err
+		return nil, tenant.NotFound(err)
 	}
 
 	if approvedAt.Valid {
@@ -119,21 +133,33 @@ func (r *affiliateRepository) GetByID(ctx context.Context, id string) (*domain.A
 	return affiliate, nil
 }
 
+// IsOrganizationOwner says whether the user is an active owner of the organization
+func (r *affiliateRepository) IsOrganizationOwner(ctx context.Context, organizationID, userID string) (bool, error) {
+	var owner bool
+	err := r.db.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM organization_members
+			WHERE organization_id = $1 AND user_id = $2 AND role = 'owner' AND is_active
+		)
+	`, organizationID, userID).Scan(&owner)
+	return owner, err
+}
+
 // GetByUserID retrieves an affiliate by user ID
-func (r *affiliateRepository) GetByUserID(ctx context.Context, userID string) (*domain.Affiliate, error) {
+func (r *affiliateRepository) GetByUserID(ctx context.Context, organizationID, userID string) (*domain.Affiliate, error) {
 	query := `
 		SELECT id, user_id, organization_id, affiliate_code, status, commission_rate, commission_type,
 			fixed_commission_amount, total_clicks, total_signups, total_conversions, total_earnings,
 			total_paid, balance, minimum_payout, paypal_email, bank_name, bank_account, bank_routing,
 			tax_id, website, description, created_at, updated_at, approved_at, approved_by
-		FROM affiliates WHERE user_id = $1
+		FROM affiliates WHERE user_id = $1 AND organization_id = $2
 	`
 
 	affiliate := &domain.Affiliate{}
 	var approvedAt sql.NullTime
 	var approvedBy sql.NullString
 
-	err := r.db.QueryRowContext(ctx, query, userID).Scan(
+	err := r.db.QueryRowContext(ctx, query, userID, organizationID).Scan(
 		&affiliate.ID,
 		&affiliate.UserID,
 		&affiliate.OrganizationID,
@@ -163,7 +189,7 @@ func (r *affiliateRepository) GetByUserID(ctx context.Context, userID string) (*
 	)
 
 	if err != nil {
-		return nil, err
+		return nil, tenant.NotFound(err)
 	}
 
 	if approvedAt.Valid {
@@ -380,12 +406,12 @@ func (r *affiliateRepository) Update(ctx context.Context, affiliate *domain.Affi
 			total_paid = $10, balance = $11, minimum_payout = $12, paypal_email = $13,
 			bank_name = $14, bank_account = $15, bank_routing = $16, tax_id = $17,
 			website = $18, description = $19, updated_at = $20
-		WHERE id = $1
+		WHERE id = $1 AND organization_id = $21
 	`
 
 	affiliate.UpdatedAt = time.Now()
 
-	_, err := r.db.ExecContext(ctx, query,
+	result, err := r.db.ExecContext(ctx, query,
 		affiliate.ID,
 		affiliate.Status,
 		affiliate.CommissionRate,
@@ -406,16 +432,16 @@ func (r *affiliateRepository) Update(ctx context.Context, affiliate *domain.Affi
 		affiliate.Website,
 		affiliate.Description,
 		affiliate.UpdatedAt,
+		affiliate.OrganizationID,
 	)
 
-	return err
+	return tenant.Affected(result, err)
 }
 
 // Delete deletes an affiliate
-func (r *affiliateRepository) Delete(ctx context.Context, id string) error {
-	query := `DELETE FROM affiliates WHERE id = $1`
-	_, err := r.db.ExecContext(ctx, query, id)
-	return err
+func (r *affiliateRepository) Delete(ctx context.Context, organizationID, id string) error {
+	query := `DELETE FROM affiliates WHERE id = $1 AND organization_id = $2`
+	return tenant.Affected(r.db.ExecContext(ctx, query, id, organizationID))
 }
 
 // GetStats retrieves affiliate statistics for an organization
@@ -502,9 +528,9 @@ func (r *affiliateRepository) GetLeaderboard(ctx context.Context, organizationID
 }
 
 // GetDashboard retrieves dashboard data for an affiliate
-func (r *affiliateRepository) GetDashboard(ctx context.Context, affiliateID string) (*domain.AffiliateDashboard, error) {
+func (r *affiliateRepository) GetDashboard(ctx context.Context, organizationID, affiliateID string) (*domain.AffiliateDashboard, error) {
 	// Get affiliate
-	affiliate, err := r.GetByID(ctx, affiliateID)
+	affiliate, err := r.GetByID(ctx, organizationID, affiliateID)
 	if err != nil {
 		return nil, err
 	}

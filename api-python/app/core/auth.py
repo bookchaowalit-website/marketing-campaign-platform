@@ -3,7 +3,11 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 import jwt
 from typing import Optional
+from uuid import UUID
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 from app.core.config import settings
+from app.core.database import get_db
 
 security = HTTPBearer()
 
@@ -57,6 +61,45 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
 async def get_current_user_id(current_user: dict = Depends(get_current_user)) -> str:
     """Get current user ID."""
     return current_user["user_id"]
+
+
+def get_current_organization_id(
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+) -> UUID:
+    """Organization that the caller's requests are limited to.
+
+    It comes from the membership table, with the same rule as the Go API, and
+    never from the client. A user without an active membership is refused.
+    """
+    try:
+        user_uuid = UUID(user_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token payload",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    organization_id = db.execute(
+        text(
+            """
+            SELECT m.organization_id
+            FROM organization_members m
+            JOIN organizations o ON o.id = m.organization_id
+            WHERE m.user_id = CAST(:user_id AS uuid) AND m.is_active AND o.is_active
+            ORDER BY m.joined_at, m.organization_id
+            LIMIT 1
+            """
+        ),
+        {"user_id": str(user_uuid)},
+    ).scalar()
+    if organization_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No active organization",
+        )
+    return UUID(str(organization_id))
 
 
 def require_admin(current_user: dict = Depends(get_current_user)) -> dict:

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/infrastructure/tenant"
 )
 
 // affiliateLinkRepository implements domain.AffiliateLinkRepository
@@ -19,7 +20,7 @@ func NewAffiliateLinkRepository(db *sql.DB) domain.AffiliateLinkRepository {
 }
 
 // Create creates a new affiliate link
-func (r *affiliateLinkRepository) Create(ctx context.Context, link *domain.AffiliateLink) error {
+func (r *affiliateLinkRepository) Create(ctx context.Context, organizationID string, link *domain.AffiliateLink) error {
 	query := `
 		INSERT INTO affiliate_links (id, affiliate_id, campaign_id, link_code, name, destination_url,
 			click_count, signup_count, conversion_count, earnings, is_active, created_at, updated_at)
@@ -32,6 +33,9 @@ func (r *affiliateLinkRepository) Create(ctx context.Context, link *domain.Affil
 
 	var campaignID interface{}
 	if link.CampaignID != "" {
+		if err := tenant.RequireOwned(ctx, r.db, tenant.Campaigns, organizationID, link.CampaignID); err != nil {
+			return err
+		}
 		campaignID = link.CampaignID
 	}
 
@@ -55,17 +59,17 @@ func (r *affiliateLinkRepository) Create(ctx context.Context, link *domain.Affil
 }
 
 // GetByID retrieves an affiliate link by ID
-func (r *affiliateLinkRepository) GetByID(ctx context.Context, id string) (*domain.AffiliateLink, error) {
+func (r *affiliateLinkRepository) GetByID(ctx context.Context, affiliateID, id string) (*domain.AffiliateLink, error) {
 	query := `
 		SELECT id, affiliate_id, campaign_id, link_code, name, destination_url,
 			click_count, signup_count, conversion_count, earnings, is_active, created_at, updated_at
-		FROM affiliate_links WHERE id = $1
+		FROM affiliate_links WHERE id = $1 AND affiliate_id = $2
 	`
 
 	link := &domain.AffiliateLink{}
 	var campaignID sql.NullString
 
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
+	err := r.db.QueryRowContext(ctx, query, id, affiliateID).Scan(
 		&link.ID,
 		&link.AffiliateID,
 		&campaignID,
@@ -82,7 +86,7 @@ func (r *affiliateLinkRepository) GetByID(ctx context.Context, id string) (*doma
 	)
 
 	if err != nil {
-		return nil, err
+		return nil, tenant.NotFound(err)
 	}
 
 	if campaignID.Valid {
@@ -185,27 +189,27 @@ func (r *affiliateLinkRepository) Update(ctx context.Context, link *domain.Affil
 	query := `
 		UPDATE affiliate_links SET
 			name = $2, destination_url = $3, is_active = $4, updated_at = $5
-		WHERE id = $1
+		WHERE id = $1 AND affiliate_id = $6
 	`
 
 	link.UpdatedAt = time.Now()
 
-	_, err := r.db.ExecContext(ctx, query,
+	result, err := r.db.ExecContext(ctx, query,
 		link.ID,
 		link.Name,
 		link.DestinationURL,
 		link.IsActive,
 		link.UpdatedAt,
+		link.AffiliateID,
 	)
 
-	return err
+	return tenant.Affected(result, err)
 }
 
 // Delete deletes an affiliate link
-func (r *affiliateLinkRepository) Delete(ctx context.Context, id string) error {
-	query := `DELETE FROM affiliate_links WHERE id = $1`
-	_, err := r.db.ExecContext(ctx, query, id)
-	return err
+func (r *affiliateLinkRepository) Delete(ctx context.Context, affiliateID, id string) error {
+	query := `DELETE FROM affiliate_links WHERE id = $1 AND affiliate_id = $2`
+	return tenant.Affected(r.db.ExecContext(ctx, query, id, affiliateID))
 }
 
 // IncrementClick increments the click count for a link

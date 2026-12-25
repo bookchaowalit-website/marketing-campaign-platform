@@ -35,11 +35,11 @@ flowchart TD
   F --> Y["Measure: analytics summary, channels, funnel: random numbers from AnalyticsService"]
 ```
 
-Sources: `api-go/internal/delivery/http/router.go`, `api-go/internal/delivery/http/auth_handler.go`, `api-go/internal/application/service/auth_service.go`, `api-go/internal/delivery/http/campaign_handler.go` (`defaultOrganizationID`), `api-go/internal/delivery/http/unified_campaign_handler.go`, `api-go/internal/infrastructure/repository/unified_campaign_repository.go`, `api-go/internal/application/service/email_campaign_service.go`, `api-go/internal/application/service/sms_service.go`, `api-go/internal/application/service/email_factory.go`, `api-python/app/api/seo.py`, `api-python/app/services/seo_data_sources.py`, `api-python/app/services/analytics_service.py`, `PRODUCT.md`
+Sources: `api-go/internal/delivery/http/router.go`, `api-go/internal/delivery/http/auth_handler.go`, `api-go/internal/application/service/auth_service.go`, `api-go/internal/delivery/http/campaign_handler.go` , `api-go/internal/delivery/http/organization.go`, `api-go/internal/delivery/http/unified_campaign_handler.go`, `api-go/internal/infrastructure/repository/unified_campaign_repository.go`, `api-go/internal/application/service/email_campaign_service.go`, `api-go/internal/application/service/sms_service.go`, `api-go/internal/application/service/email_factory.go`, `api-python/app/api/seo.py`, `api-python/app/services/seo_data_sources.py`, `api-python/app/services/analytics_service.py`, `PRODUCT.md`
 
 ข้อสังเกตจากโค้ด
 
-- Classic campaigns ใช้ org คงที่ `00000000-0000-0000-0000-000000000001` (`defaultOrganizationID`) unified campaigns อ่าน `c.GetString("organization_id")` ซึ่ง `AuthMiddleware` ไม่เคย set: ได้ `""` เสมอ; SMS / social (`sms_handler.go`, `social_handler.go`) แทนค่าว่างด้วย demo org และ approval (`approval_handler.go`) ใช้ `defaultOrganizationID` ตรง ๆ จึงไม่ fail แต่ข้อมูลทุกคนปนอยู่ใน demo org เดียว (`PRODUCT.md` §Trust boundaries ระบุเป็น documented limitation)
+- ทุก handler ใช้ org ของผู้เรียกจาก `organizationID(c)` ซึ่ง `AuthMiddleware` หาจาก `organization_members` ทุก request (ไม่รับจาก client); ไม่มี org = 403, id ของ org อื่น = 404
 - Approve/reject unified campaign ไม่มี role check: user ที่ login แล้วทุกคนเรียกได้ (`router.go` group `unified` ไม่มี `AdminOnlyMiddleware`)
 - Approval workflow แยก (`/approval/requests/:id/respond`) ตัดสินผลตาม `approval_order` `any` / `sequential` / `parallel` (`approval_service.go`) แต่ไม่ผูกกับ `unified-campaigns/:id/submit` (สอง flow ไม่เรียกกัน)
 - ตัวเลข analytics ทั้งหมดใน `analytics_service.py` มาจาก `random` ไม่ได้อ่าน DB
@@ -50,10 +50,8 @@ Sources: `api-go/internal/delivery/http/router.go`, `api-go/internal/delivery/ht
 
 ```mermaid
 flowchart TD
-  A(["Register"]) --> B["Product decision: does registration create an org?"]
-  B --> C["Active org carried as JWT claim or header"]
-  C --> D["AuthMiddleware sets organization_id"]
-  D --> E["Handlers read real org instead of defaultOrganizationID or empty string"]
+  A(["Register creates user, org and membership (done)"]) --> D["AuthMiddleware resolves the org from organization_members (done)"]
+  D --> E["Product decision: invitations, several orgs per user, org roles"]
   E --> F["go test and vitest smoke for auth, campaigns, SEO unwrap"]
   F --> G["api-python runs on a Python 3.11 Docker target"]
   G --> H{"Owner: deploy this dashboard or correct the registry live_url"}
@@ -65,7 +63,7 @@ Sources: `PRODUCT.md` §Next improvements, §Trust boundaries, `specs/001-next16
 
 | ID | As-Is → To-Be | Status | Owner | Evidence |
 |---|---|---|---|---|
-| G1 | org ใน handler เป็น demo org คงที่หรือ `""` (`AuthMiddleware` ไม่ set `organization_id`) → org จริงจาก JWT claim/header | decide | owner | `PRODUCT.md` Next improvements ข้อ 1 (ต้องตัดสินก่อนว่า registration สร้าง org หรือไม่) |
+| G1 | org ใน handler เคยเป็น demo org คงที่หรือ `""` → org จริงจาก membership | done | claude | `middleware.go`, `017_tenant_isolation.up.sql`, `tenant_isolation_test.go`; การเชิญสมาชิกและสลับ org ยังไม่มี (`PRODUCT.md` Next improvements ข้อ 1) |
 | G2 | smoke test auth + campaigns + SEO unwrap มีน้อย (Go มีไฟล์ test เดียว) → `go test` และ vitest smoke ครอบคลุม | doing | claude | `PRODUCT.md` Next improvements ข้อ 2; `web/tests/` (health, csv, sentry เท่านั้น) |
 | G3 | api-python ใช้ Python 3.11 Docker target | done | claude | `api-python/Dockerfile` (`python:3.11-slim`) |
 | G4 | dashboard ยังไม่ deploy → deploy หรือแก้ registry `live_url` | decide | owner | `specs/001-next16-ci-sentry/spec.md` §5 |

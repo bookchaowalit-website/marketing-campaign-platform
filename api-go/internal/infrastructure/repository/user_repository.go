@@ -1,10 +1,15 @@
 package repository
 
 import (
+	"context"
 	"database/sql"
+	"errors"
+	"strings"
 	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/infrastructure/tenant"
+	"github.com/google/uuid"
 )
 
 type userRepository struct {
@@ -16,7 +21,9 @@ func NewUserRepository(db *sql.DB) domain.UserRepository {
 	return &userRepository{db: db}
 }
 
-// Create inserts a new user into the database
+// Create inserts a new user, an organization of their own and the membership
+// that links the two. They share one transaction: a user without an
+// organization could sign in but would be refused everywhere.
 func (r *userRepository) Create(user *domain.User) error {
 	query := `
 		INSERT INTO users (id, email, password_hash, full_name, role, is_active, created_at, updated_at)
@@ -26,7 +33,13 @@ func (r *userRepository) Create(user *domain.User) error {
 	user.CreatedAt = now
 	user.UpdatedAt = now
 
-	_, err := r.db.Exec(query,
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(query,
 		user.ID,
 		user.Email,
 		user.PasswordHash,
@@ -35,8 +48,42 @@ func (r *userRepository) Create(user *domain.User) error {
 		user.IsActive,
 		user.CreatedAt,
 		user.UpdatedAt,
-	)
-	return err
+	); err != nil {
+		return err
+	}
+
+	organizationID := uuid.New().String()
+	name := strings.TrimSpace(user.FullName)
+	if name == "" {
+		name = "My organization"
+	}
+	if _, err := tx.Exec(`INSERT INTO organizations (id, name, slug) VALUES ($1, $2, $3)`,
+		organizationID, name, "user-"+user.ID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO organization_members (organization_id, user_id, role) VALUES ($1, $2, 'owner')`,
+		organizationID, user.ID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// GetOrganizationID resolves the user's organization from the membership table.
+// With several memberships the oldest one wins, so the answer is stable.
+func (r *userRepository) GetOrganizationID(ctx context.Context, userID string) (string, error) {
+	var organizationID string
+	err := tenant.NotFound(r.db.QueryRowContext(ctx, `
+		SELECT m.organization_id
+		FROM organization_members m
+		JOIN organizations o ON o.id = m.organization_id
+		WHERE m.user_id = $1 AND m.is_active AND o.is_active
+		ORDER BY m.joined_at, m.organization_id
+		LIMIT 1
+	`, userID).Scan(&organizationID))
+	if errors.Is(err, domain.ErrNotFound) {
+		return "", domain.ErrNoOrganization
+	}
+	return organizationID, err
 }
 
 // GetByID retrieves a user by ID

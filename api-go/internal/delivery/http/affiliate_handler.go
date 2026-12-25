@@ -8,7 +8,6 @@ import (
 	"github.com/bookmarketing/marketing-saas/api-go/internal/application/service"
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 )
 
 // AffiliateHandler handles HTTP requests for affiliate operations
@@ -39,7 +38,7 @@ func (h *AffiliateHandler) RegisterAffiliate(c *gin.Context) {
 	affiliate, err := h.service.RegisterAffiliate(
 		c.Request.Context(),
 		userID.(string),
-		defaultOrganizationID,
+		organizationID(c),
 		req.Website,
 		req.Description,
 	)
@@ -61,7 +60,7 @@ func (h *AffiliateHandler) GetMyAffiliate(c *gin.Context) {
 		return
 	}
 
-	affiliate, err := h.service.GetAffiliateByUserID(c.Request.Context(), userID.(string))
+	affiliate, err := h.service.GetAffiliateByUserID(c.Request.Context(), organizationID(c), userID.(string))
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Affiliate account not found"})
 		return
@@ -75,7 +74,7 @@ func (h *AffiliateHandler) GetMyAffiliate(c *gin.Context) {
 func (h *AffiliateHandler) GetAffiliate(c *gin.Context) {
 	id := c.Param("id")
 
-	affiliate, err := h.service.GetAffiliate(c.Request.Context(), id)
+	affiliate, err := h.service.GetAffiliate(c.Request.Context(), organizationID(c), id)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Affiliate not found"})
 		return
@@ -95,9 +94,9 @@ func (h *AffiliateHandler) GetAllAffiliates(c *gin.Context) {
 	var err error
 
 	if status != "" {
-		affiliates, err = h.service.GetAffiliatesByStatus(c.Request.Context(), defaultOrganizationID, status, limit, offset)
+		affiliates, err = h.service.GetAffiliatesByStatus(c.Request.Context(), organizationID(c), status, limit, offset)
 	} else {
-		affiliates, err = h.service.GetAllAffiliates(c.Request.Context(), defaultOrganizationID, limit, offset)
+		affiliates, err = h.service.GetAllAffiliates(c.Request.Context(), organizationID(c), limit, offset)
 	}
 
 	if err != nil {
@@ -123,8 +122,8 @@ func (h *AffiliateHandler) ApproveAffiliate(c *gin.Context) {
 		return
 	}
 
-	if err := h.service.ApproveAffiliate(c.Request.Context(), id, userID.(string)); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	if err := h.service.ApproveAffiliate(c.Request.Context(), organizationID(c), id, userID.(string)); err != nil {
+		respondError(c, err, "Affiliate not found")
 		return
 	}
 
@@ -135,8 +134,8 @@ func (h *AffiliateHandler) ApproveAffiliate(c *gin.Context) {
 func (h *AffiliateHandler) SuspendAffiliate(c *gin.Context) {
 	id := c.Param("id")
 
-	if err := h.service.SuspendAffiliate(c.Request.Context(), id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	if err := h.service.SuspendAffiliate(c.Request.Context(), organizationID(c), id); err != nil {
+		respondError(c, err, "Affiliate not found")
 		return
 	}
 
@@ -147,7 +146,7 @@ func (h *AffiliateHandler) SuspendAffiliate(c *gin.Context) {
 func (h *AffiliateHandler) UpdateAffiliate(c *gin.Context) {
 	id := c.Param("id")
 
-	affiliate, err := h.service.GetAffiliate(c.Request.Context(), id)
+	affiliate, err := h.service.GetAffiliate(c.Request.Context(), organizationID(c), id)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Affiliate not found"})
 		return
@@ -192,7 +191,7 @@ func (h *AffiliateHandler) UpdateAffiliate(c *gin.Context) {
 	}
 
 	if err := h.service.UpdateAffiliate(c.Request.Context(), affiliate); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "Affiliate not found")
 		return
 	}
 
@@ -202,7 +201,7 @@ func (h *AffiliateHandler) UpdateAffiliate(c *gin.Context) {
 
 // GetAffiliateStats handles GET /api/v1/affiliates/stats
 func (h *AffiliateHandler) GetAffiliateStats(c *gin.Context) {
-	stats, err := h.service.GetAffiliateStats(c.Request.Context(), defaultOrganizationID)
+	stats, err := h.service.GetAffiliateStats(c.Request.Context(), organizationID(c))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -242,13 +241,13 @@ func (h *AffiliateHandler) GetAffiliateDashboard(c *gin.Context) {
 		return
 	}
 
-	affiliate, err := h.service.GetAffiliateByUserID(c.Request.Context(), userID.(string))
+	affiliate, err := h.service.GetAffiliateByUserID(c.Request.Context(), organizationID(c), userID.(string))
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Affiliate account not found"})
 		return
 	}
 
-	dashboard, err := h.service.GetAffiliateDashboard(c.Request.Context(), affiliate.ID)
+	dashboard, err := h.service.GetAffiliateDashboard(c.Request.Context(), organizationID(c), affiliate.ID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -293,7 +292,7 @@ func (h *AffiliateHandler) CreateAffiliateLink(c *gin.Context) {
 		return
 	}
 
-	affiliate, err := h.service.GetAffiliateByUserID(c.Request.Context(), userID.(string))
+	affiliate, err := h.service.GetAffiliateByUserID(c.Request.Context(), organizationID(c), userID.(string))
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Affiliate account not found"})
 		return
@@ -307,6 +306,7 @@ func (h *AffiliateHandler) CreateAffiliateLink(c *gin.Context) {
 
 	link, err := h.service.CreateAffiliateLink(
 		c.Request.Context(),
+		organizationID(c),
 		affiliate.ID,
 		req.Name,
 		req.DestinationURL,
@@ -314,7 +314,7 @@ func (h *AffiliateHandler) CreateAffiliateLink(c *gin.Context) {
 	)
 
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "Campaign not found")
 		return
 	}
 
@@ -330,7 +330,7 @@ func (h *AffiliateHandler) GetAffiliateLinks(c *gin.Context) {
 		return
 	}
 
-	affiliate, err := h.service.GetAffiliateByUserID(c.Request.Context(), userID.(string))
+	affiliate, err := h.service.GetAffiliateByUserID(c.Request.Context(), organizationID(c), userID.(string))
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Affiliate account not found"})
 		return
@@ -357,8 +357,14 @@ func (h *AffiliateHandler) GetAffiliateLinks(c *gin.Context) {
 func (h *AffiliateHandler) DeleteAffiliateLink(c *gin.Context) {
 	id := c.Param("id")
 
-	if err := h.service.DeleteAffiliateLink(c.Request.Context(), id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	affiliate, err := h.service.GetAffiliateByUserID(c.Request.Context(), organizationID(c), c.GetString("user_id"))
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Affiliate account not found"})
+		return
+	}
+
+	if err := h.service.DeleteAffiliateLink(c.Request.Context(), affiliate.ID, id); err != nil {
+		respondError(c, err, "Affiliate link not found")
 		return
 	}
 
@@ -448,7 +454,7 @@ func (h *AffiliateHandler) GetCommissions(c *gin.Context) {
 		return
 	}
 
-	affiliate, err := h.service.GetAffiliateByUserID(c.Request.Context(), userID.(string))
+	affiliate, err := h.service.GetAffiliateByUserID(c.Request.Context(), organizationID(c), userID.(string))
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Affiliate account not found"})
 		return
@@ -480,7 +486,7 @@ func (h *AffiliateHandler) GetCommissions(c *gin.Context) {
 
 // GetAffiliateSettings handles GET /api/v1/affiliates/settings
 func (h *AffiliateHandler) GetAffiliateSettings(c *gin.Context) {
-	settings, err := h.service.GetAffiliateSettings(c.Request.Context(), defaultOrganizationID)
+	settings, err := h.service.GetAffiliateSettings(c.Request.Context(), organizationID(c))
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Affiliate settings not found"})
 		return
@@ -509,20 +515,10 @@ func (h *AffiliateHandler) GetAffiliateSettings(c *gin.Context) {
 
 // UpdateAffiliateSettings handles PUT /api/v1/affiliates/settings
 func (h *AffiliateHandler) UpdateAffiliateSettings(c *gin.Context) {
-	settings, err := h.service.GetAffiliateSettings(c.Request.Context(), defaultOrganizationID)
+	settings, err := h.service.GetAffiliateSettings(c.Request.Context(), organizationID(c))
 	if err != nil {
 		// Create default settings
-		settings = &domain.AffiliateSettings{
-			ID:                    uuid.New().String(),
-			OrganizationID:        defaultOrganizationID,
-			ProgramName:           "Affiliate Program",
-			DefaultCommissionRate: 0.10,
-			DefaultCommissionType: "percentage",
-			MinimumPayoutAmount:   50.00,
-			RequireApproval:       true,
-			AllowCustomCommissionRates: true,
-			AllowAffiliateLinks:   true,
-		}
+		settings = service.DefaultAffiliateSettings(organizationID(c))
 	}
 
 	var req dto.UpdateAffiliateSettingsRequest

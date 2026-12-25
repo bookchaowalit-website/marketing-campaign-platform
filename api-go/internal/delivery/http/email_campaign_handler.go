@@ -1,9 +1,11 @@
 package http
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/application/service"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
 	"github.com/gin-gonic/gin"
 )
 
@@ -42,7 +44,11 @@ type TrackEventRequest struct {
 func (h *EmailCampaignHandler) SendCampaignEmail(c *gin.Context) {
 	id := c.Param("id")
 
-	if err := h.emailCampaignService.SendEmailCampaign(c.Request.Context(), id); err != nil {
+	if err := h.emailCampaignService.SendEmailCampaign(c.Request.Context(), organizationID(c), id); err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Campaign not found"})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
@@ -58,9 +64,9 @@ func (h *EmailCampaignHandler) SendCampaignEmail(c *gin.Context) {
 func (h *EmailCampaignHandler) GetCampaignAnalytics(c *gin.Context) {
 	id := c.Param("id")
 
-	analytics, err := h.emailCampaignService.GetCampaignAnalytics(c.Request.Context(), id)
+	analytics, err := h.emailCampaignService.GetCampaignAnalytics(c.Request.Context(), organizationID(c), id)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		respondError(c, err, "Campaign not found")
 		return
 	}
 
@@ -79,13 +85,17 @@ func (h *EmailCampaignHandler) CreateABTest(c *gin.Context) {
 		return
 	}
 
-	abTest, err := h.emailCampaignService.CreateABTest(c.Request.Context(), service.CreateABTestRequest{
+	abTest, err := h.emailCampaignService.CreateABTest(c.Request.Context(), organizationID(c), service.CreateABTestRequest{
 		CampaignIDA:       req.CampaignIDA,
 		CampaignIDB:       req.CampaignIDB,
 		TestMetric:        req.TestMetric,
 		SampleSizePercent: req.SampleSizePercent,
 	})
 	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Campaign not found"})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
@@ -95,10 +105,7 @@ func (h *EmailCampaignHandler) CreateABTest(c *gin.Context) {
 
 // ListABTests handles GET /api/v1/email/ab-tests
 func (h *EmailCampaignHandler) ListABTests(c *gin.Context) {
-	orgID := c.GetString("organization_id")
-	if orgID == "" {
-		orgID = "00000000-0000-0000-0000-000000000001"
-	}
+	orgID := organizationID(c)
 
 	tests, err := h.emailCampaignService.ListABTests(c.Request.Context(), orgID)
 	if err != nil {
@@ -113,8 +120,12 @@ func (h *EmailCampaignHandler) ListABTests(c *gin.Context) {
 func (h *EmailCampaignHandler) CompleteABTest(c *gin.Context) {
 	id := c.Param("id")
 
-	abTest, err := h.emailCampaignService.CompleteABTest(c.Request.Context(), id)
+	abTest, err := h.emailCampaignService.CompleteABTest(c.Request.Context(), organizationID(c), id)
 	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "A/B test not found"})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
@@ -138,7 +149,11 @@ func (h *EmailCampaignHandler) TrackEvent(c *gin.Context) {
 		return
 	}
 
-	if err := h.emailCampaignService.TrackEmailEvent(c.Request.Context(), req.SendID, req.EventType, req.Metadata); err != nil {
+	if err := h.emailCampaignService.TrackOrganizationEmailEvent(c.Request.Context(), organizationID(c), req.SendID, req.EventType, req.Metadata); err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Send record not found"})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}

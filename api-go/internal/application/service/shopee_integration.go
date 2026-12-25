@@ -87,12 +87,7 @@ func (s *ShopeeIntegration) Connect(ctx context.Context, req *domain.PlatformCon
 }
 
 // Disconnect disconnects a Shopee account
-func (s *ShopeeIntegration) Disconnect(ctx context.Context, accountID string) error {
-	account, err := s.accountRepo.GetByID(ctx, accountID)
-	if err != nil {
-		return err
-	}
-
+func (s *ShopeeIntegration) Disconnect(ctx context.Context, account *domain.ExternalAffiliateAccount) error {
 	account.Status = "disconnected"
 	account.AccessToken = ""
 	account.RefreshToken = ""

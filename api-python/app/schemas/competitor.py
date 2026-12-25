@@ -2,6 +2,7 @@ from pydantic import BaseModel, Field
 from typing import Optional
 from datetime import datetime
 from enum import Enum
+from uuid import UUID
 
 
 class CompetitorType(str, Enum):
@@ -36,7 +37,7 @@ class CompetitorUpdate(BaseModel):
 
 class CompetitorResponse(CompetitorBase):
     """Schema for competitor response"""
-    id: str
+    id: UUID
     market_share: float
     seo_score: int
     sem_spend: float

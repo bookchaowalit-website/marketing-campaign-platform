@@ -31,8 +31,8 @@ func (s *CalendarService) CreateEvent(ctx context.Context, event *domain.Calenda
 }
 
 // GetEvent retrieves a calendar event by ID
-func (s *CalendarService) GetEvent(ctx context.Context, id string) (*domain.CalendarEvent, error) {
-	return s.eventRepo.GetByID(ctx, id)
+func (s *CalendarService) GetEvent(ctx context.Context, organizationID, id string) (*domain.CalendarEvent, error) {
+	return s.eventRepo.GetByID(ctx, organizationID, id)
 }
 
 // ListEvents retrieves calendar events filtered by date range and optional filters
@@ -46,8 +46,8 @@ func (s *CalendarService) UpdateEvent(ctx context.Context, event *domain.Calenda
 }
 
 // DeleteEvent deletes a calendar event
-func (s *CalendarService) DeleteEvent(ctx context.Context, id string) error {
-	return s.eventRepo.Delete(ctx, id)
+func (s *CalendarService) DeleteEvent(ctx context.Context, organizationID, id string) error {
+	return s.eventRepo.Delete(ctx, organizationID, id)
 }
 
 // CreateView creates a new calendar view

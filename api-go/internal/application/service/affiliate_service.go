@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
@@ -12,7 +13,7 @@ import (
 )
 
 var (
-	ErrAffiliateNotFound      = errors.New("affiliate not found")
+	ErrAffiliateNotFound      = fmt.Errorf("affiliate %w", domain.ErrNotFound)
 	ErrAffiliateAlreadyExists = errors.New("affiliate already exists for this user")
 	ErrAffiliateNotActive     = errors.New("affiliate is not active")
 	ErrInvalidAffiliateCode   = errors.New("invalid affiliate code")
@@ -20,7 +21,7 @@ var (
 	ErrReferralNotFound       = errors.New("referral not found")
 	ErrCommissionNotFound     = errors.New("commission not found")
 	ErrInsufficientBalance    = errors.New("insufficient balance for payout")
-	ErrSettingsNotFound       = errors.New("affiliate settings not found")
+	ErrSettingsNotFound       = fmt.Errorf("affiliate settings %w", domain.ErrNotFound)
 )
 
 // AffiliateService handles business logic for affiliate operations
@@ -49,10 +50,28 @@ func NewAffiliateService(
 	}
 }
 
+// DefaultAffiliateSettings is what an organization starts with. New
+// organizations have no settings row until the first one is needed.
+func DefaultAffiliateSettings(organizationID string) *domain.AffiliateSettings {
+	return &domain.AffiliateSettings{
+		ID:                         uuid.New().String(),
+		OrganizationID:             organizationID,
+		ProgramName:                "Affiliate Program",
+		DefaultCommissionRate:      0.10,
+		DefaultCommissionType:      "percentage",
+		CookieDurationDays:         30,
+		MinimumPayoutAmount:        50.00,
+		PayoutSchedule:             "monthly",
+		RequireApproval:            true,
+		AllowCustomCommissionRates: true,
+		AllowAffiliateLinks:        true,
+	}
+}
+
 // RegisterAffiliate registers a new affiliate
 func (s *AffiliateService) RegisterAffiliate(ctx context.Context, userID, organizationID string, website, description string) (*domain.Affiliate, error) {
 	// Check if user already has an affiliate account
-	existing, err := s.affiliateRepo.GetByUserID(ctx, userID)
+	existing, err := s.affiliateRepo.GetByUserID(ctx, organizationID, userID)
 	if err == nil && existing != nil {
 		return nil, ErrAffiliateAlreadyExists
 	}
@@ -61,16 +80,8 @@ func (s *AffiliateService) RegisterAffiliate(ctx context.Context, userID, organi
 	settings, err := s.settingsRepo.GetByOrganizationID(ctx, organizationID)
 	if err != nil {
 		// Create default settings if not exists
-		settings = &domain.AffiliateSettings{
-			ID:                    uuid.New().String(),
-			OrganizationID:        organizationID,
-			ProgramName:           "Affiliate Program",
-			DefaultCommissionRate: 0.10,
-			DefaultCommissionType: "percentage",
-			MinimumPayoutAmount:   50.00,
-			RequireApproval:       true,
-		}
-		if err := s.settingsRepo.Create(ctx, settings); err != nil {
+		settings = DefaultAffiliateSettings(organizationID)
+		if err := s.settingsRepo.CreateIfMissing(ctx, settings); err != nil {
 			return nil, err
 		}
 	}
@@ -81,10 +92,17 @@ func (s *AffiliateService) RegisterAffiliate(ctx context.Context, userID, organi
 		return nil, err
 	}
 
-	// Determine initial status
+	// Determine initial status. The owner decides who is approved, so the
+	// owner's own account does not wait for anyone.
 	status := "active"
 	if settings.RequireApproval {
-		status = "pending"
+		owner, err := s.affiliateRepo.IsOrganizationOwner(ctx, organizationID, userID)
+		if err != nil {
+			return nil, err
+		}
+		if !owner {
+			status = "pending"
+		}
 	}
 
 	affiliate := &domain.Affiliate{
@@ -111,8 +129,8 @@ func (s *AffiliateService) RegisterAffiliate(ctx context.Context, userID, organi
 }
 
 // GetAffiliate retrieves an affiliate by ID
-func (s *AffiliateService) GetAffiliate(ctx context.Context, id string) (*domain.Affiliate, error) {
-	affiliate, err := s.affiliateRepo.GetByID(ctx, id)
+func (s *AffiliateService) GetAffiliate(ctx context.Context, organizationID, id string) (*domain.Affiliate, error) {
+	affiliate, err := s.affiliateRepo.GetByID(ctx, organizationID, id)
 	if err != nil {
 		return nil, ErrAffiliateNotFound
 	}
@@ -120,8 +138,8 @@ func (s *AffiliateService) GetAffiliate(ctx context.Context, id string) (*domain
 }
 
 // GetAffiliateByUserID retrieves an affiliate by user ID
-func (s *AffiliateService) GetAffiliateByUserID(ctx context.Context, userID string) (*domain.Affiliate, error) {
-	affiliate, err := s.affiliateRepo.GetByUserID(ctx, userID)
+func (s *AffiliateService) GetAffiliateByUserID(ctx context.Context, organizationID, userID string) (*domain.Affiliate, error) {
+	affiliate, err := s.affiliateRepo.GetByUserID(ctx, organizationID, userID)
 	if err != nil {
 		return nil, ErrAffiliateNotFound
 	}
@@ -153,8 +171,8 @@ func (s *AffiliateService) UpdateAffiliate(ctx context.Context, affiliate *domai
 }
 
 // DeleteAffiliateLink deletes an affiliate link
-func (s *AffiliateService) DeleteAffiliateLink(ctx context.Context, id string) error {
-	return s.linkRepo.Delete(ctx, id)
+func (s *AffiliateService) DeleteAffiliateLink(ctx context.Context, affiliateID, id string) error {
+	return s.linkRepo.Delete(ctx, affiliateID, id)
 }
 
 // GetCommissionsByStatus returns commissions filtered by status
@@ -163,8 +181,8 @@ func (s *AffiliateService) GetCommissionsByStatus(ctx context.Context, affiliate
 }
 
 // ApproveAffiliate approves a pending affiliate
-func (s *AffiliateService) ApproveAffiliate(ctx context.Context, id, approvedBy string) error {
-	affiliate, err := s.affiliateRepo.GetByID(ctx, id)
+func (s *AffiliateService) ApproveAffiliate(ctx context.Context, organizationID, id, approvedBy string) error {
+	affiliate, err := s.affiliateRepo.GetByID(ctx, organizationID, id)
 	if err != nil {
 		return ErrAffiliateNotFound
 	}
@@ -179,8 +197,8 @@ func (s *AffiliateService) ApproveAffiliate(ctx context.Context, id, approvedBy 
 }
 
 // SuspendAffiliate suspends an affiliate
-func (s *AffiliateService) SuspendAffiliate(ctx context.Context, id string) error {
-	affiliate, err := s.affiliateRepo.GetByID(ctx, id)
+func (s *AffiliateService) SuspendAffiliate(ctx context.Context, organizationID, id string) error {
+	affiliate, err := s.affiliateRepo.GetByID(ctx, organizationID, id)
 	if err != nil {
 		return ErrAffiliateNotFound
 	}
@@ -192,8 +210,8 @@ func (s *AffiliateService) SuspendAffiliate(ctx context.Context, id string) erro
 }
 
 // UpdateAffiliateCommission updates an affiliate's commission settings
-func (s *AffiliateService) UpdateAffiliateCommission(ctx context.Context, id string, rate float64, commissionType string, fixedAmount float64) error {
-	affiliate, err := s.affiliateRepo.GetByID(ctx, id)
+func (s *AffiliateService) UpdateAffiliateCommission(ctx context.Context, organizationID, id string, rate float64, commissionType string, fixedAmount float64) error {
+	affiliate, err := s.affiliateRepo.GetByID(ctx, organizationID, id)
 	if err != nil {
 		return ErrAffiliateNotFound
 	}
@@ -218,14 +236,14 @@ func (s *AffiliateService) GetAffiliateStats(ctx context.Context, organizationID
 }
 
 // GetAffiliateDashboard retrieves dashboard data for an affiliate
-func (s *AffiliateService) GetAffiliateDashboard(ctx context.Context, affiliateID string) (*domain.AffiliateDashboard, error) {
-	return s.affiliateRepo.GetDashboard(ctx, affiliateID)
+func (s *AffiliateService) GetAffiliateDashboard(ctx context.Context, organizationID, affiliateID string) (*domain.AffiliateDashboard, error) {
+	return s.affiliateRepo.GetDashboard(ctx, organizationID, affiliateID)
 }
 
 // CreateAffiliateLink creates a new affiliate link
-func (s *AffiliateService) CreateAffiliateLink(ctx context.Context, affiliateID, name, destinationURL, campaignID string) (*domain.AffiliateLink, error) {
+func (s *AffiliateService) CreateAffiliateLink(ctx context.Context, organizationID, affiliateID, name, destinationURL, campaignID string) (*domain.AffiliateLink, error) {
 	// Verify affiliate is active
-	affiliate, err := s.affiliateRepo.GetByID(ctx, affiliateID)
+	affiliate, err := s.affiliateRepo.GetByID(ctx, organizationID, affiliateID)
 	if err != nil {
 		return nil, ErrAffiliateNotFound
 	}
@@ -257,7 +275,7 @@ func (s *AffiliateService) CreateAffiliateLink(ctx context.Context, affiliateID,
 		UpdatedAt:      time.Now(),
 	}
 
-	if err := s.linkRepo.Create(ctx, link); err != nil {
+	if err := s.linkRepo.Create(ctx, organizationID, link); err != nil {
 		return nil, err
 	}
 
@@ -293,7 +311,9 @@ func (s *AffiliateService) TrackClick(ctx context.Context, linkCode, affiliateCo
 	var linkID string
 	if linkCode != "" {
 		link, err := s.linkRepo.GetByCode(ctx, linkCode)
-		if err == nil {
+		// A link code of another affiliate is ignored: it would credit the click
+		// to a different organization's link.
+		if err == nil && link.AffiliateID == affiliate.ID {
 			linkID = link.ID
 			// Increment link click count
 			if err := s.linkRepo.IncrementClick(ctx, link.ID); err != nil {
@@ -310,17 +330,18 @@ func (s *AffiliateService) TrackClick(ctx context.Context, linkCode, affiliateCo
 
 	// Create referral
 	referral := &domain.Referral{
-		ID:              uuid.New().String(),
-		AffiliateID:     affiliate.ID,
-		AffiliateLinkID: linkID,
-		ReferralCode:    referralCode,
-		Status:          "pending",
-		ClickTimestamp:  time.Now(),
-		IPAddress:       ip,
-		UserAgent:       userAgent,
-		ReferrerURL:     referrerURL,
-		CreatedAt:       time.Now(),
-		UpdatedAt:       time.Now(),
+		ID:               uuid.New().String(),
+		AffiliateID:      affiliate.ID,
+		AffiliateLinkID:  linkID,
+		ReferralCode:     referralCode,
+		Status:           "pending",
+		CommissionStatus: "pending",
+		ClickTimestamp:   time.Now(),
+		IPAddress:        ip,
+		UserAgent:        userAgent,
+		ReferrerURL:      referrerURL,
+		CreatedAt:        time.Now(),
+		UpdatedAt:        time.Now(),
 	}
 
 	if err := s.referralRepo.Create(ctx, referral); err != nil {
@@ -355,7 +376,7 @@ func (s *AffiliateService) TrackSignup(ctx context.Context, referralCode, referr
 	}
 
 	// Update affiliate stats
-	affiliate, err := s.affiliateRepo.GetByID(ctx, referral.AffiliateID)
+	affiliate, err := s.affiliateRepo.GetByIDForTracking(ctx, referral.AffiliateID)
 	if err != nil {
 		return err
 	}
@@ -383,7 +404,7 @@ func (s *AffiliateService) TrackConversion(ctx context.Context, referralCode, or
 	}
 
 	// Get affiliate to calculate commission
-	affiliate, err := s.affiliateRepo.GetByID(ctx, referral.AffiliateID)
+	affiliate, err := s.affiliateRepo.GetByIDForTracking(ctx, referral.AffiliateID)
 	if err != nil {
 		return nil, err
 	}
@@ -456,8 +477,8 @@ func (s *AffiliateService) GetPendingCommissions(ctx context.Context, affiliateI
 }
 
 // ApproveCommission approves a pending commission
-func (s *AffiliateService) ApproveCommission(ctx context.Context, id, approvedBy string) error {
-	return s.commissionRepo.Approve(ctx, id, approvedBy)
+func (s *AffiliateService) ApproveCommission(ctx context.Context, organizationID, id, approvedBy string) error {
+	return s.commissionRepo.Approve(ctx, organizationID, id, approvedBy)
 }
 
 // GetAffiliateSettings retrieves affiliate settings for an organization
@@ -469,8 +490,11 @@ func (s *AffiliateService) GetAffiliateSettings(ctx context.Context, organizatio
 	return settings, nil
 }
 
-// UpdateAffiliateSettings updates affiliate settings for an organization
+// UpdateAffiliateSettings saves the settings of settings.OrganizationID
 func (s *AffiliateService) UpdateAffiliateSettings(ctx context.Context, settings *domain.AffiliateSettings) error {
+	if err := s.settingsRepo.CreateIfMissing(ctx, settings); err != nil {
+		return err
+	}
 	return s.settingsRepo.Update(ctx, settings)
 }
 

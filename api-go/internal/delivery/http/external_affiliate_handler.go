@@ -34,7 +34,7 @@ func (h *ExternalAffiliateHandler) ConnectPlatform(c *gin.Context) {
 		return
 	}
 
-	account, err := h.service.ConnectPlatform(c.Request.Context(), userID.(string), defaultOrganizationID, &domain.PlatformConnectionRequest{
+	account, err := h.service.ConnectPlatform(c.Request.Context(), userID.(string), organizationID(c), &domain.PlatformConnectionRequest{
 		Platform:          domain.Platform(req.Platform),
 		APIKey:            req.APIKey,
 		APISecret:         req.APISecret,
@@ -57,8 +57,8 @@ func (h *ExternalAffiliateHandler) ConnectPlatform(c *gin.Context) {
 func (h *ExternalAffiliateHandler) DisconnectPlatform(c *gin.Context) {
 	id := c.Param("id")
 
-	if err := h.service.DisconnectPlatform(c.Request.Context(), id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	if err := h.service.DisconnectPlatform(c.Request.Context(), organizationID(c), id); err != nil {
+		respondError(c, err, "Account not found")
 		return
 	}
 
@@ -73,7 +73,7 @@ func (h *ExternalAffiliateHandler) GetConnectedAccounts(c *gin.Context) {
 		return
 	}
 
-	accounts, err := h.service.GetConnectedAccounts(c.Request.Context(), userID.(string))
+	accounts, err := h.service.GetConnectedAccounts(c.Request.Context(), organizationID(c), userID.(string))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -91,9 +91,9 @@ func (h *ExternalAffiliateHandler) GetConnectedAccounts(c *gin.Context) {
 func (h *ExternalAffiliateHandler) GetAccount(c *gin.Context) {
 	id := c.Param("id")
 
-	account, err := h.service.GetAccount(c.Request.Context(), id)
+	account, err := h.service.GetAccount(c.Request.Context(), organizationID(c), id)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Account not found"})
+		respondError(c, err, "Account not found")
 		return
 	}
 
@@ -109,8 +109,8 @@ func (h *ExternalAffiliateHandler) SyncAccount(c *gin.Context) {
 		req.SyncType = "full"
 	}
 
-	if err := h.service.SyncAccount(c.Request.Context(), id, req.SyncType); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	if err := h.service.SyncAccount(c.Request.Context(), organizationID(c), id, req.SyncType); err != nil {
+		respondError(c, err, "Account not found")
 		return
 	}
 
@@ -125,7 +125,7 @@ func (h *ExternalAffiliateHandler) GetUnifiedDashboard(c *gin.Context) {
 		return
 	}
 
-	dashboard, err := h.service.GetUnifiedDashboard(c.Request.Context(), userID.(string))
+	dashboard, err := h.service.GetUnifiedDashboard(c.Request.Context(), organizationID(c), userID.(string))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -191,9 +191,9 @@ func (h *ExternalAffiliateHandler) GetProducts(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
 
-	products, err := h.service.GetProducts(c.Request.Context(), id, limit, offset)
+	products, err := h.service.GetProducts(c.Request.Context(), organizationID(c), id, limit, offset)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "Account not found")
 		return
 	}
 
@@ -212,9 +212,9 @@ func (h *ExternalAffiliateHandler) GetOrders(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
 
-	orders, err := h.service.GetOrders(c.Request.Context(), id, limit, offset)
+	orders, err := h.service.GetOrders(c.Request.Context(), organizationID(c), id, limit, offset)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "Account not found")
 		return
 	}
 
@@ -232,9 +232,9 @@ func (h *ExternalAffiliateHandler) GetSyncLogs(c *gin.Context) {
 
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
 
-	logs, err := h.service.GetSyncLogs(c.Request.Context(), id, limit)
+	logs, err := h.service.GetSyncLogs(c.Request.Context(), organizationID(c), id, limit)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "Account not found")
 		return
 	}
 
@@ -268,9 +268,9 @@ func (h *ExternalAffiliateHandler) GenerateAffiliateLink(c *gin.Context) {
 		return
 	}
 
-	link, err := h.service.GenerateAffiliateLink(c.Request.Context(), id, req.ProductURL)
+	link, err := h.service.GenerateAffiliateLink(c.Request.Context(), organizationID(c), id, req.ProductURL)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "Account not found")
 		return
 	}
 
@@ -311,7 +311,7 @@ func (h *ExternalAffiliateHandler) HandleOAuthCallback(c *gin.Context) {
 		return
 	}
 
-	account, err := h.service.HandleOAuthCallback(c.Request.Context(), userID.(string), defaultOrganizationID, domain.Platform(platform), code)
+	account, err := h.service.HandleOAuthCallback(c.Request.Context(), userID.(string), organizationID(c), domain.Platform(platform), code)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

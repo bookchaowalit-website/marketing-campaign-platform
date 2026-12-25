@@ -48,10 +48,7 @@ func (h *PPCAdsHandler) ConnectPlatform(c *gin.Context) {
 		return
 	}
 
-	orgID := c.GetString("organization_id")
-	if orgID == "" {
-		orgID = "00000000-0000-0000-0000-000000000001"
-	}
+	orgID := organizationID(c)
 
 	platform := &domain.AdPlatform{
 		OrganizationID: orgID,
@@ -69,10 +66,7 @@ func (h *PPCAdsHandler) ConnectPlatform(c *gin.Context) {
 
 // ListPlatforms handles GET /api/v1/ads/platforms
 func (h *PPCAdsHandler) ListPlatforms(c *gin.Context) {
-	orgID := c.GetString("organization_id")
-	if orgID == "" {
-		orgID = "00000000-0000-0000-0000-000000000001"
-	}
+	orgID := organizationID(c)
 
 	platforms, err := h.adsService.ListPlatforms(c.Request.Context(), orgID)
 	if err != nil {
@@ -95,10 +89,7 @@ func (h *PPCAdsHandler) CreateCampaign(c *gin.Context) {
 		return
 	}
 
-	orgID := c.GetString("organization_id")
-	if orgID == "" {
-		orgID = "00000000-0000-0000-0000-000000000001"
-	}
+	orgID := organizationID(c)
 
 	campaign := &domain.AdCampaign{
 		OrganizationID:    orgID,
@@ -124,7 +115,7 @@ func (h *PPCAdsHandler) CreateCampaign(c *gin.Context) {
 	}
 
 	if err := h.adsService.CreateCampaign(c.Request.Context(), campaign); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "Ad platform or campaign not found")
 		return
 	}
 
@@ -133,10 +124,7 @@ func (h *PPCAdsHandler) CreateCampaign(c *gin.Context) {
 
 // ListCampaigns handles GET /api/v1/ads/campaigns
 func (h *PPCAdsHandler) ListCampaigns(c *gin.Context) {
-	orgID := c.GetString("organization_id")
-	if orgID == "" {
-		orgID = "00000000-0000-0000-0000-000000000001"
-	}
+	orgID := organizationID(c)
 
 	status := c.Query("status")
 	limit := 50
@@ -160,16 +148,16 @@ func (h *PPCAdsHandler) ListCampaigns(c *gin.Context) {
 func (h *PPCAdsHandler) GetCampaign(c *gin.Context) {
 	id := c.Param("id")
 
-	campaign, err := h.adsService.GetCampaign(c.Request.Context(), id)
+	campaign, err := h.adsService.GetCampaign(c.Request.Context(), organizationID(c), id)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Campaign not found"})
+		respondError(c, err, "Campaign not found")
 		return
 	}
 
 	// Get performance data
 	startDate := time.Now().AddDate(0, 0, -30) // Last 30 days
 	endDate := time.Now()
-	performance, _ := h.adsService.GetCampaignPerformance(c.Request.Context(), id, startDate, endDate)
+	performance, _ := h.adsService.GetCampaignPerformance(c.Request.Context(), organizationID(c), id, startDate, endDate)
 
 	result := gin.H{
 		"campaign":    campaign,
@@ -183,8 +171,8 @@ func (h *PPCAdsHandler) GetCampaign(c *gin.Context) {
 func (h *PPCAdsHandler) SyncCampaign(c *gin.Context) {
 	id := c.Param("id")
 
-	if err := h.adsService.SyncCampaign(c.Request.Context(), id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	if err := h.adsService.SyncCampaign(c.Request.Context(), organizationID(c), id); err != nil {
+		respondError(c, err, "Campaign not found")
 		return
 	}
 
@@ -195,8 +183,8 @@ func (h *PPCAdsHandler) SyncCampaign(c *gin.Context) {
 func (h *PPCAdsHandler) PauseCampaign(c *gin.Context) {
 	id := c.Param("id")
 
-	if err := h.adsService.PauseCampaign(c.Request.Context(), id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	if err := h.adsService.PauseCampaign(c.Request.Context(), organizationID(c), id); err != nil {
+		respondError(c, err, "Campaign not found")
 		return
 	}
 
@@ -207,8 +195,8 @@ func (h *PPCAdsHandler) PauseCampaign(c *gin.Context) {
 func (h *PPCAdsHandler) ActivateCampaign(c *gin.Context) {
 	id := c.Param("id")
 
-	if err := h.adsService.ActivateCampaign(c.Request.Context(), id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	if err := h.adsService.ActivateCampaign(c.Request.Context(), organizationID(c), id); err != nil {
+		respondError(c, err, "Campaign not found")
 		return
 	}
 

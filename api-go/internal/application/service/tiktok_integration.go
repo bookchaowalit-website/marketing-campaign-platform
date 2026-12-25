@@ -97,12 +97,7 @@ func (t *TikTokIntegration) Connect(ctx context.Context, req *domain.PlatformCon
 }
 
 // Disconnect disconnects a TikTok account
-func (t *TikTokIntegration) Disconnect(ctx context.Context, accountID string) error {
-	account, err := t.accountRepo.GetByID(ctx, accountID)
-	if err != nil {
-		return err
-	}
-
+func (t *TikTokIntegration) Disconnect(ctx context.Context, account *domain.ExternalAffiliateAccount) error {
 	account.Status = "disconnected"
 	account.AccessToken = ""
 	account.RefreshToken = ""

@@ -49,7 +49,7 @@ func (h *BudgetHandler) CreateBudgetPeriod(c *gin.Context) {
 
 	period := &domain.BudgetPeriod{
 		ID:             uuid.New().String(),
-		OrganizationID: defaultOrganizationID,
+		OrganizationID: organizationID(c),
 		Name:           req.Name,
 		PeriodType:     req.PeriodType,
 		StartDate:      startDate,
@@ -85,7 +85,7 @@ func (h *BudgetHandler) ListBudgetPeriods(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
 
-	periods, err := h.service.ListPeriods(c.Request.Context(), defaultOrganizationID, limit, offset)
+	periods, err := h.service.ListPeriods(c.Request.Context(), organizationID(c), limit, offset)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -116,13 +116,13 @@ func (h *BudgetHandler) ListBudgetPeriods(c *gin.Context) {
 func (h *BudgetHandler) GetBudgetPeriod(c *gin.Context) {
 	id := c.Param("id")
 
-	period, err := h.service.GetPeriod(c.Request.Context(), id)
+	period, err := h.service.GetPeriod(c.Request.Context(), organizationID(c), id)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Budget period not found"})
+		respondError(c, err, "Budget period not found")
 		return
 	}
 
-	allocs, err := h.service.ListAllocations(c.Request.Context(), id)
+	allocs, err := h.service.ListAllocations(c.Request.Context(), organizationID(c), id)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -182,8 +182,8 @@ func (h *BudgetHandler) CreateBudgetAllocation(c *gin.Context) {
 		Notes:           req.Notes,
 	}
 
-	if err := h.service.CreateAllocation(c.Request.Context(), alloc); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	if err := h.service.CreateAllocation(c.Request.Context(), organizationID(c), alloc); err != nil {
+		respondError(c, err, "Budget period not found")
 		return
 	}
 
@@ -205,9 +205,9 @@ func (h *BudgetHandler) CreateBudgetAllocation(c *gin.Context) {
 func (h *BudgetHandler) UpdateBudgetAllocation(c *gin.Context) {
 	id := c.Param("id")
 
-	alloc, err := h.service.GetAllocation(c.Request.Context(), id)
+	alloc, err := h.service.GetAllocation(c.Request.Context(), organizationID(c), id)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Allocation not found"})
+		respondError(c, err, "Allocation not found")
 		return
 	}
 
@@ -236,8 +236,8 @@ func (h *BudgetHandler) UpdateBudgetAllocation(c *gin.Context) {
 		alloc.Notes = req.Notes
 	}
 
-	if err := h.service.UpdateAllocation(c.Request.Context(), alloc); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	if err := h.service.UpdateAllocation(c.Request.Context(), organizationID(c), alloc); err != nil {
+		respondError(c, err, "Allocation not found")
 		return
 	}
 
@@ -270,7 +270,7 @@ func (h *BudgetHandler) RecordTransaction(c *gin.Context) {
 
 	txn := &domain.BudgetTransaction{
 		ID:             uuid.New().String(),
-		OrganizationID: defaultOrganizationID,
+		OrganizationID: organizationID(c),
 		CampaignID:     req.CampaignID,
 		AllocationID:   req.AllocationID,
 		Channel:        req.Channel,
@@ -283,7 +283,7 @@ func (h *BudgetHandler) RecordTransaction(c *gin.Context) {
 	}
 
 	if err := h.service.RecordTransaction(c.Request.Context(), txn); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "Allocation or campaign not found")
 		return
 	}
 
@@ -308,7 +308,7 @@ func (h *BudgetHandler) ListTransactions(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
 
-	txns, err := h.service.ListTransactions(c.Request.Context(), defaultOrganizationID, limit, offset)
+	txns, err := h.service.ListTransactions(c.Request.Context(), organizationID(c), limit, offset)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -341,9 +341,9 @@ func (h *BudgetHandler) ListAlerts(c *gin.Context) {
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
 
 	// Also check for new triggered alerts
-	h.service.CheckAlerts(c.Request.Context(), defaultOrganizationID)
+	h.service.CheckAlerts(c.Request.Context(), organizationID(c))
 
-	alerts, err := h.service.ListAlerts(c.Request.Context(), defaultOrganizationID, limit, offset)
+	alerts, err := h.service.ListAlerts(c.Request.Context(), organizationID(c), limit, offset)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
