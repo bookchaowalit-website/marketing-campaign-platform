@@ -59,10 +59,10 @@ then migrate:
 
 ```bash
 npm run docker:down
-docker run -d --name marketing-saas-db-empty -p 5432:5432 \
+docker run -d --name marketing-saas-db-empty -p 127.0.0.1:5432:5432 \
   -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=marketing_saas \
   postgres:15-alpine
-until docker exec marketing-saas-db-empty pg_isready -U postgres; do sleep 1; done
+until docker exec marketing-saas-db-empty pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done
 make -C api-go migrate-up      # needs the golang-migrate CLI
 ```
 
@@ -74,7 +74,7 @@ make -C api-go migrate-up      # needs the golang-migrate CLI
 | api-python | `curl -fsS http://localhost:8081/health` | `{"status":"ok","service":"python-api"}` |
 | web | `curl -fsS -o /dev/null -w '%{http_code}' http://localhost:3000/` | `200` |
 | db (`docker:up`) | `docker compose -f docker/docker-compose.dev.yml ps` | `db` shows `healthy` (`pg_isready`) |
-| db (empty, `docker run`) | `docker exec marketing-saas-db-empty pg_isready -U postgres` | `accepting connections` |
+| db (empty, `docker run`) | `docker exec marketing-saas-db-empty pg_isready -h 127.0.0.1 -U postgres` | `accepting connections` |
 
 ## Rollback
 
@@ -96,7 +96,9 @@ make -C api-go migrate-up      # needs the golang-migrate CLI
    `cd api-go && migrate -path migrations -database "$DATABASE_URL" down 1`.
    `make -C api-go migrate-down` reverts **all** migrations; do not use it on
    real data. `013_ppc_ads` and `014_sms_marketing` have no down file (one-way).
-3. Re-run the health checks above; every one must return the expected result.
+3. Re-run the health checks above: api-go, api-python, web and the one `db` row
+   for the database in use (both use port 5432, so only one runs at a time).
+   Each must return the expected result.
 
 ## Owner
 
