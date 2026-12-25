@@ -621,13 +621,13 @@ func (s *ReportingService) GetMarketingOverview(ctx context.Context, orgID strin
 
 	// Email stats
 	var emailStats struct {
-		TotalCampaigns   int
-		TotalSent        int
-		TotalOpens       int
-		TotalClicks      int
-		AvgOpenRate      float64
-		AvgClickRate     float64
-		TotalSubscribers int
+		TotalCampaigns int `json:"total_campaigns"`
+		TotalSent int `json:"total_sent"`
+		TotalOpens int `json:"total_opens"`
+		TotalClicks int `json:"total_clicks"`
+		AvgOpenRate float64 `json:"avg_open_rate"`
+		AvgClickRate float64 `json:"avg_click_rate"`
+		TotalSubscribers int `json:"total_subscribers"`
 	}
 
 	err := s.db.QueryRowContext(ctx, `
@@ -656,11 +656,11 @@ func (s *ReportingService) GetMarketingOverview(ctx context.Context, orgID strin
 
 	// Social stats
 	var socialStats struct {
-		TotalPosts     int
-		ScheduledPosts int
-		PublishedPosts int
-		TotalImpressions int64
-		TotalEngagement  int64
+		TotalPosts int `json:"total_posts"`
+		ScheduledPosts int `json:"scheduled_posts"`
+		PublishedPosts int `json:"published_posts"`
+		TotalImpressions int64 `json:"total_impressions"`
+		TotalEngagement int64 `json:"total_engagement"`
 	}
 
 	s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM social_posts WHERE organization_id = $1`, orgID).Scan(&socialStats.TotalPosts)
@@ -673,11 +673,11 @@ func (s *ReportingService) GetMarketingOverview(ctx context.Context, orgID strin
 
 	// Landing page stats
 	var landingStats struct {
-		TotalPages       int
-		ActivePages      int
-		TotalViews       int64
-		TotalLeads       int
-		AvgConversionRate float64
+		TotalPages int `json:"total_pages"`
+		ActivePages int `json:"active_pages"`
+		TotalViews int64 `json:"total_views"`
+		TotalLeads int `json:"total_leads"`
+		AvgConversionRate float64 `json:"avg_conversion_rate"`
 	}
 
 	s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM landing_pages WHERE organization_id = $1`, orgID).Scan(&landingStats.TotalPages)
@@ -689,11 +689,11 @@ func (s *ReportingService) GetMarketingOverview(ctx context.Context, orgID strin
 
 	// Influencer stats
 	var influencerStats struct {
-		TotalInfluencers     int
-		ActiveCampaigns      int
-		TotalCollaborations  int
-		TotalReach           int64
-		TotalSpend           float64
+		TotalInfluencers int `json:"total_influencers"`
+		ActiveCampaigns int `json:"active_campaigns"`
+		TotalCollaborations int `json:"total_collaborations"`
+		TotalReach int64 `json:"total_reach"`
+		TotalSpend float64 `json:"total_spend"`
 	}
 
 	s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM influencers WHERE organization_id = $1`, orgID).Scan(&influencerStats.TotalInfluencers)

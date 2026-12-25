@@ -181,7 +181,7 @@ export default function MarketingHubPage() {
     { label: 'Email Subscribers', value: overview?.email?.total_subscribers || 0, color: 'primary.main', icon: EmailIcon, tab: 0 },
     { label: 'Social Posts', value: overview?.social?.total_posts || 0, color: 'success.main', icon: ShareIcon, tab: 1 },
     { label: 'Landing Pages', value: overview?.landing_pages?.total_pages || 0, color: 'secondary.main', icon: WebIcon, tab: 2 },
-    { label: 'Workflows', value: overview?.influencers?.total_influencers || 0, color: 'warning.main', icon: PeopleIcon, tab: 4 },
+    { label: 'Influencers', value: overview?.influencers?.total_influencers || 0, color: 'warning.main', icon: PeopleIcon, tab: 4 },
   ]
 
   const getStatusColor = (status: string): 'success' | 'warning' | 'error' | 'default' | 'info' => {

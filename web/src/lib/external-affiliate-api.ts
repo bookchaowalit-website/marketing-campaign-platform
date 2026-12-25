@@ -1,4 +1,4 @@
-import { apiGo } from './api'
+import { camelApi } from './camel-api'
 import {
   ExternalAccount,
   ExternalProduct,
@@ -17,31 +17,31 @@ export const externalAffiliateApi = {
 
   // Connect a platform account
   connect: async (data: ConnectPlatformRequest): Promise<ExternalAccount> => {
-    const response = await apiGo.post('/api/v1/integrations/connect', data)
+    const response = await camelApi.post('/v1/integrations/connect', data)
     return response.data
   },
 
   // Disconnect a platform account
   disconnect: async (id: string): Promise<{ message: string }> => {
-    const response = await apiGo.post(`/api/v1/integrations/accounts/${id}/disconnect`)
+    const response = await camelApi.post(`/v1/integrations/accounts/${id}/disconnect`)
     return response.data
   },
 
   // Get all connected accounts
   getAccounts: async (): Promise<{ accounts: ExternalAccount[]; total: number }> => {
-    const response = await apiGo.get('/api/v1/integrations/accounts')
+    const response = await camelApi.get('/v1/integrations/accounts')
     return response.data
   },
 
   // Get account by ID
   getAccount: async (id: string): Promise<ExternalAccount> => {
-    const response = await apiGo.get(`/api/v1/integrations/accounts/${id}`)
+    const response = await camelApi.get(`/v1/integrations/accounts/${id}`)
     return response.data
   },
 
   // Sync account data
   sync: async (id: string, data?: SyncAccountRequest): Promise<{ message: string }> => {
-    const response = await apiGo.post(`/api/v1/integrations/accounts/${id}/sync`, data || {})
+    const response = await camelApi.post(`/v1/integrations/accounts/${id}/sync`, data || {})
     return response.data
   },
 
@@ -49,7 +49,7 @@ export const externalAffiliateApi = {
 
   // Get unified dashboard
   getDashboard: async (): Promise<UnifiedDashboard> => {
-    const response = await apiGo.get('/api/v1/integrations/dashboard')
+    const response = await camelApi.get('/v1/integrations/dashboard')
     return response.data
   },
 
@@ -57,7 +57,7 @@ export const externalAffiliateApi = {
 
   // Get products for an account
   getProducts: async (accountId: string, limit = 20, offset = 0): Promise<{ products: ExternalProduct[]; total: number }> => {
-    const response = await apiGo.get(`/api/v1/integrations/accounts/${accountId}/products?limit=${limit}&offset=${offset}`)
+    const response = await camelApi.get(`/v1/integrations/accounts/${accountId}/products?limit=${limit}&offset=${offset}`)
     return response.data
   },
 
@@ -65,7 +65,7 @@ export const externalAffiliateApi = {
 
   // Get orders for an account
   getOrders: async (accountId: string, limit = 20, offset = 0): Promise<{ orders: ExternalOrder[]; total: number }> => {
-    const response = await apiGo.get(`/api/v1/integrations/accounts/${accountId}/orders?limit=${limit}&offset=${offset}`)
+    const response = await camelApi.get(`/v1/integrations/accounts/${accountId}/orders?limit=${limit}&offset=${offset}`)
     return response.data
   },
 
@@ -73,23 +73,23 @@ export const externalAffiliateApi = {
 
   // Get sync logs for an account
   getSyncLogs: async (accountId: string, limit = 10): Promise<{ logs: SyncLog[]; total: number }> => {
-    const response = await apiGo.get(`/api/v1/integrations/accounts/${accountId}/logs?limit=${limit}`)
+    const response = await camelApi.get(`/v1/integrations/accounts/${accountId}/logs?limit=${limit}`)
     return response.data
   },
 
   // Affiliate Links
 
   // Generate affiliate link
-  generateLink: async (accountId: string, data: GenerateLinkRequest): Promise<{ affiliate_link: string }> => {
-    const response = await apiGo.post(`/api/v1/integrations/accounts/${accountId}/link`, data)
+  generateLink: async (accountId: string, data: GenerateLinkRequest): Promise<{ affiliateLink: string }> => {
+    const response = await camelApi.post(`/v1/integrations/accounts/${accountId}/link`, data)
     return response.data
   },
 
   // OAuth
 
   // Get OAuth URL for a platform. The server puts a signed state in it; send that state back with the code.
-  getOAuthUrl: async (platform: string): Promise<{ oauth_url: string }> => {
-    const response = await apiGo.get(`/v1/integrations/oauth/${platform}`)
+  getOAuthUrl: async (platform: string): Promise<{ oauthUrl: string }> => {
+    const response = await camelApi.get(`/v1/integrations/oauth/${platform}`)
     return response.data
   },
 }

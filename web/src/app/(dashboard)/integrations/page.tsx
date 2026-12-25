@@ -127,7 +127,7 @@ export default function IntegrationsPage() {
     mutationFn: ({ accountId, url }: { accountId: string; url: string }) =>
       externalAffiliateApi.generateLink(accountId, { productUrl: url }),
     onSuccess: (data) => {
-      setGeneratedLink(data.affiliate_link)
+      setGeneratedLink(data.affiliateLink)
       toast.success('Affiliate link generated!')
     },
     onError: () => {

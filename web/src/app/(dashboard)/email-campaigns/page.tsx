@@ -6,7 +6,8 @@ import {
   Box, Card, CardContent, Typography, Table, TableBody, TableCell, TableContainer,
   TableHead, TableRow, Chip, Button, Dialog, DialogTitle, DialogContent, DialogActions,
   TextField, Tabs, Tab, Skeleton, IconButton, Grid, Select, MenuItem, FormControl,
-  InputLabel, LinearProgress, TableSortLabel
+  InputLabel, LinearProgress, TableSortLabel,
+  Alert,
 } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
 import SendIcon from '@mui/icons-material/Send'
@@ -19,23 +20,6 @@ import { useToast } from '@/hooks/useToast'
 import { TabPanel } from '@/components/TabPanel'
 import { EmptyState } from '@/components/EmptyState'
 import { formatNumber } from '@/lib/utils'
-
-const defaultCampaigns = [
-  { id: '1', name: 'Welcome Series', subject: 'Welcome to our community!', list_name: 'New Subscribers', status: 'sent', sent: 500, opened: 250, clicked: 100, bounced: 10, open_rate: 50.0, click_rate: 20.0 },
-  { id: '2', name: 'Monthly Newsletter', subject: 'April Newsletter - What\'s New', list_name: 'All Subscribers', status: 'sent', sent: 2000, opened: 800, clicked: 200, bounced: 30, open_rate: 40.0, click_rate: 10.0 },
-  { id: '3', name: 'Product Launch', subject: 'Introducing our newest feature', list_name: 'Active Users', status: 'draft', sent: 0, opened: 0, clicked: 0, bounced: 0, open_rate: 0, click_rate: 0 },
-]
-
-const defaultABTests = [
-  { id: '1', campaign_a: 'Welcome A', campaign_b: 'Welcome B', status: 'completed', metric: 'open_rate', winner: 'Welcome A', winner_rate: 55.0 },
-  { id: '2', name: 'Subject Line Test', campaign_a: 'Newsletter A', campaign_b: 'Newsletter B', status: 'running', metric: 'click_rate', winner: null, winner_rate: 0 },
-]
-
-const defaultLists = [
-  { id: '1', name: 'New Subscribers', subscriber_count: 500 },
-  { id: '2', name: 'All Subscribers', subscriber_count: 2000 },
-  { id: '3', name: 'Active Users', subscriber_count: 800 },
-]
 
 export default function EmailCampaignsPage() {
   const queryClient = useQueryClient()
@@ -57,46 +41,32 @@ export default function EmailCampaignsPage() {
     name: '', campaign_a_id: '', campaign_b_id: '', metric: 'open_rate',
   })
 
-  const { data: campaignsData, isLoading: campaignsLoading } = useQuery({
+  const { data: campaignsData, isLoading: campaignsLoading, isError: campaignsFailed } = useQuery({
     queryKey: ['email-campaigns'],
-    queryFn: async () => {
-      try {
-        return await marketingApi.getEmailCampaigns()
-      } catch {
-        return { campaigns: defaultCampaigns }
-      }
-    },
+    queryFn: () => marketingApi.getEmailCampaigns(),
   })
 
-  const { data: listsData } = useQuery({
+  const { data: listsData, isError: listsFailed } = useQuery({
     queryKey: ['email-lists'],
-    queryFn: async () => {
-      try {
-        return await marketingApi.getEmailLists()
-      } catch {
-        return { lists: defaultLists }
-      }
-    },
+    queryFn: () => marketingApi.getEmailLists(),
   })
 
-  const { data: abTestsData, isLoading: abTestsLoading } = useQuery({
+  const { data: abTestsData, isLoading: abTestsLoading, isError: abTestsFailed } = useQuery({
     queryKey: ['email-ab-tests'],
     queryFn: async () => {
-      try {
-        const response = await fetch('/api/go/v1/email/ab-tests', {
-          headers: { Authorization: `Bearer ${typeof window !== 'undefined' ? localStorage.getItem('token') : ''}` },
-        })
-        if (!response.ok) throw new Error('Failed')
-        return response.json()
-      } catch {
-        return { tests: defaultABTests }
-      }
+      const response = await fetch('/api/go/v1/email/ab-tests', {
+        headers: { Authorization: `Bearer ${typeof window !== 'undefined' ? localStorage.getItem('token') : ''}` },
+      })
+      if (!response.ok) throw new Error('Failed')
+      return response.json()
     },
   })
 
-  const campaigns = campaignsData?.campaigns || defaultCampaigns
-  const lists = listsData?.lists || defaultLists
-  const abTests = abTestsData?.tests || defaultABTests
+  const campaigns = (campaignsData?.campaigns ?? []).map((c: any) => ({
+    ...c, sent: c.sent_count, opened: c.opened_count, clicked: c.clicked_count, bounced: c.bounced_count,
+  }))
+  const lists = listsData?.lists ?? []
+  const abTests = abTestsData?.tests ?? []
 
   const createCampaignMutation = useMutation({
     mutationFn: async (data: typeof campaignForm) => {
@@ -219,6 +189,10 @@ export default function EmailCampaignsPage() {
           </Button>
         </Box>
       </Box>
+
+      {(campaignsFailed || listsFailed || abTestsFailed) && (
+        <Alert severity="error" sx={{ mb: 2 }}>Some of this page could not be loaded. What is missing is not zero. Reload to try again.</Alert>
+      )}
 
       {/* Tabs */}
       <Box sx={{ borderBottom: 1, borderColor: 'divider' }}>
