@@ -319,7 +319,8 @@ func (h *ExternalAffiliateHandler) HandleOAuthCallback(c *gin.Context) {
 		return
 	}
 
-	if err := h.states.Verify(c.Query("state"), userID.(string), organizationID(c), platform); err != nil {
+	state := c.Query("state")
+	if err := h.states.Verify(state, userID.(string), organizationID(c), platform); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
@@ -335,6 +336,7 @@ func (h *ExternalAffiliateHandler) HandleOAuthCallback(c *gin.Context) {
 		"message":    "Account connected successfully",
 		"account_id": account.ID,
 		"platform":   account.Platform,
+		"state":      state,
 	})
 }
 

@@ -2,6 +2,7 @@ package http
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -10,14 +11,22 @@ import (
 	"github.com/google/uuid"
 )
 
+type noNetwork struct{ calls int }
+
+func (n *noNetwork) RoundTrip(*http.Request) (*http.Response, error) {
+	n.calls++
+	return nil, errors.New("no network in tests")
+}
+
 // A connection can be finished only by the user and organization that started it.
-// Nothing here may reach a platform: every refused call stops before the exchange,
-// and the accepted one goes to a proxy address where nothing listens.
+// Nothing here reaches a platform: noNetwork answers in its place and counts.
 func TestOAuthConnection(t *testing.T) {
 	t.Setenv("TIKTOK_APP_ID", uuid.NewString())
 	t.Setenv("TIKTOK_APP_SECRET", uuid.NewString())
-	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
-	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	network := &noNetwork{}
+	real := http.DefaultTransport // the platform clients have no transport of their own
+	http.DefaultTransport = network
+	t.Cleanup(func() { http.DefaultTransport = real })
 	api := newIsolationAPI(t)
 	owner, other := api.newEmptyTenant(t, "owner"), api.newEmptyTenant(t, "other")
 
@@ -67,8 +76,16 @@ func TestOAuthConnection(t *testing.T) {
 				t.Errorf("%s accepted state %q: %d %s", name, state, code, body)
 			}
 		}
+		if network.calls != 0 {
+			t.Errorf("%s sent a code to the platform before it checked the state", name)
+		}
+		network.calls = 0
 		if code, body := call(start(owner, path)); code != http.StatusInternalServerError || strings.Contains(body, invalid) {
 			t.Errorf("%s refused the state of its own user: %d %s", name, code, body)
 		}
+		if network.calls != 1 {
+			t.Errorf("%s: %d calls to the platform, want 1", name, network.calls)
+		}
+		network.calls = 0
 	}
 }

@@ -86,7 +86,7 @@ sequenceDiagram
   G->>G: check state, 400 if it is not this user's
   G->>P: exchange code for tokens
   G->>G: save external_affiliate_accounts, org = caller's organization
-  G-->>A: JSON account_id, platform
+  G-->>A: JSON account_id, platform, state echoed back
 ```
 
 Sources: `api-go/internal/delivery/http/external_affiliate_handler.go` (`GetOAuthURL`, `HandleOAuthCallback`), `api-go/internal/application/service/external_affiliate_service.go`, `shopee_integration.go`, `tiktok_integration.go`
