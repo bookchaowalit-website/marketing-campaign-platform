@@ -92,10 +92,17 @@ func (s *AffiliateService) RegisterAffiliate(ctx context.Context, userID, organi
 		return nil, err
 	}
 
-	// Determine initial status
+	// Determine initial status. The owner decides who is approved, so the
+	// owner's own account does not wait for anyone.
 	status := "active"
 	if settings.RequireApproval {
-		status = "pending"
+		owner, err := s.affiliateRepo.IsOrganizationOwner(ctx, organizationID, userID)
+		if err != nil {
+			return nil, err
+		}
+		if !owner {
+			status = "pending"
+		}
 	}
 
 	affiliate := &domain.Affiliate{

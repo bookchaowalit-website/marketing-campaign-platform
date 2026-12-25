@@ -133,6 +133,18 @@ func (r *affiliateRepository) getOne(ctx context.Context, query string, args ...
 	return affiliate, nil
 }
 
+// IsOrganizationOwner says whether the user is an active owner of the organization
+func (r *affiliateRepository) IsOrganizationOwner(ctx context.Context, organizationID, userID string) (bool, error) {
+	var owner bool
+	err := r.db.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM organization_members
+			WHERE organization_id = $1 AND user_id = $2 AND role = 'owner' AND is_active
+		)
+	`, organizationID, userID).Scan(&owner)
+	return owner, err
+}
+
 // GetByUserID retrieves an affiliate by user ID
 func (r *affiliateRepository) GetByUserID(ctx context.Context, organizationID, userID string) (*domain.Affiliate, error) {
 	query := `

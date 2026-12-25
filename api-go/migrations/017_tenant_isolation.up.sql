@@ -21,14 +21,17 @@ WHERE NOT EXISTS (SELECT 1 FROM organization_members m WHERE m.user_id = u.id);
 
 CREATE INDEX IF NOT EXISTS idx_organization_members_user ON organization_members(user_id);
 
--- 2. A/B tests had only an author. They go to that author's organization.
+-- 2. A/B tests had only an author. They go to the organization that author's
+--    requests use: the oldest active membership, else the oldest one.
 ALTER TABLE ab_tests
     ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES organizations(id) ON DELETE CASCADE;
 
 UPDATE ab_tests t
 SET organization_id = COALESCE(
     (SELECT m.organization_id FROM organization_members m
-     WHERE m.user_id = t.user_id ORDER BY m.joined_at, m.organization_id LIMIT 1),
+     JOIN organizations o ON o.id = m.organization_id
+     WHERE m.user_id = t.user_id
+     ORDER BY COALESCE(m.is_active AND o.is_active, FALSE) DESC, m.joined_at, m.organization_id LIMIT 1),
     '00000000-0000-0000-0000-000000000001')
 WHERE t.organization_id IS NULL;
 

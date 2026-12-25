@@ -29,6 +29,8 @@ type AffiliateRepository interface {
 	// no caller: the ID comes from a stored referral, never from the request.
 	GetByIDForTracking(ctx context.Context, id string) (*Affiliate, error)
 	GetByUserID(ctx context.Context, organizationID, userID string) (*Affiliate, error)
+	// IsOrganizationOwner says whether the user owns the organization now.
+	IsOrganizationOwner(ctx context.Context, organizationID, userID string) (bool, error)
 	GetByCode(ctx context.Context, code string) (*Affiliate, error)
 	GetAllByOrganizationID(ctx context.Context, organizationID string, limit, offset int) ([]*Affiliate, error)
 	GetByStatus(ctx context.Context, organizationID, status string, limit, offset int) ([]*Affiliate, error)
