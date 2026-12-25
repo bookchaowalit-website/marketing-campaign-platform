@@ -88,4 +88,13 @@ func TestOAuthConnection(t *testing.T) {
 		}
 		network.calls = 0
 	}
+
+	// Instagram logs in through Facebook, which sends the user back as either one.
+	for _, platform := range []string{"instagram", "facebook"} {
+		response := api.request(t, http.MethodPost, "/api/v1/social-pub/connect", owner.bearer,
+			map[string]any{"platform": platform, "code": "c", "state": start(owner, "/api/v1/social-pub/oauth/instagram")})
+		if response.Code != http.StatusInternalServerError || strings.Contains(response.Body.String(), invalid) {
+			t.Errorf("Instagram login returning as %s: %d %s", platform, response.Code, response.Body)
+		}
+	}
 }

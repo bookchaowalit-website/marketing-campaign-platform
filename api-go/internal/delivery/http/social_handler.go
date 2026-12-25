@@ -37,6 +37,15 @@ type PublishRequest struct {
 	MediaURLs []string `json:"media_urls"`
 }
 
+// loginPlatform names the platform whose login page is used: Instagram accounts
+// are connected through Facebook, and come back as platform=facebook.
+func loginPlatform(platform string) string {
+	if platform == "instagram" {
+		return "facebook"
+	}
+	return platform
+}
+
 // ConnectAccount handles POST /api/v1/social/connect
 func (h *SocialHandler) ConnectAccount(c *gin.Context) {
 	var req ConnectAccountRequest
@@ -47,7 +56,7 @@ func (h *SocialHandler) ConnectAccount(c *gin.Context) {
 
 	orgID := organizationID(c)
 
-	if err := h.states.Verify(req.State, c.GetString("user_id"), orgID, req.Platform); err != nil {
+	if err := h.states.Verify(req.State, c.GetString("user_id"), orgID, loginPlatform(req.Platform)); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
@@ -64,7 +73,7 @@ func (h *SocialHandler) ConnectAccount(c *gin.Context) {
 // GetOAuthURL handles GET /api/v1/social/oauth/:platform
 func (h *SocialHandler) GetOAuthURL(c *gin.Context) {
 	platform := c.Param("platform")
-	state, err := h.states.Issue(c.GetString("user_id"), organizationID(c), platform)
+	state, err := h.states.Issue(c.GetString("user_id"), organizationID(c), loginPlatform(platform))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

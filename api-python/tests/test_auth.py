@@ -5,7 +5,7 @@ import jwt
 import pytest
 
 from app.core.auth import verify_token
-from app.core.config import settings
+from app.core.config import Settings, settings
 
 
 def _token(payload, key=None, algorithm="HS256"):
@@ -36,3 +36,9 @@ def test_unsigned_token_is_rejected():
 
 def test_garbage_is_rejected():
     assert verify_token("not-a-jwt") is None
+
+
+@pytest.mark.parametrize("key", ["", "short", "your-secret-key-change-in-production"])
+def test_a_missing_or_published_key_stops_the_server(key):
+    with pytest.raises(ValueError):
+        Settings(JWT_SECRET=key)

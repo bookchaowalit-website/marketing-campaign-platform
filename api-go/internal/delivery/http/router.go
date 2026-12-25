@@ -49,8 +49,8 @@ func NewRouter(db *sql.DB) *Router {
 
 	// Get JWT secret
 	jwtSecret := os.Getenv("JWT_SECRET")
-	if jwtSecret == "" {
-		jwtSecret = "your-secret-key-change-in-production"
+	if err := service.CheckSigningKey(jwtSecret); err != nil {
+		log.Fatal(err)
 	}
 
 	// Get frontend URL for email links
