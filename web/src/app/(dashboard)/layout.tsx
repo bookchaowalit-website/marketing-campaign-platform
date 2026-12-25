@@ -135,6 +135,7 @@ export default function DashboardLayout({
         id="main-content"
         sx={{
           flexGrow: 1,
+          minWidth: 0, // a wide table scrolls inside its card instead of widening the page
           p: 3,
           minHeight: '100vh',
           bgcolor: 'grey.50',
