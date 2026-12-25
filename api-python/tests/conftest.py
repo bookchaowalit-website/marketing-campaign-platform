@@ -2,6 +2,7 @@
 import glob
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -9,6 +10,8 @@ from pathlib import Path
 
 import psycopg2
 import pytest
+
+os.environ["JWT_SECRET"] = secrets.token_hex(32)  # before any test module imports the settings
 
 MIGRATIONS = Path(__file__).resolve().parents[2] / "api-go" / "migrations"
 

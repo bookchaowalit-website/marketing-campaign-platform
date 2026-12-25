@@ -51,8 +51,8 @@ Sources: `web/next.config.ts`, `web/src/lib/api-client.ts`, `web/src/hooks/useAu
 |---|---|---|---|
 | Browser session | **S** token theft ผ่าน XSS | React escape โดย default; Sentry ตัด request/user/breadcrumbs | token อยู่ใน `localStorage`; ไม่มี CSP หรือ security headers ใน `next.config.ts`; ไม่มี `middleware.ts` |
 | `/auth/*` | **S** brute force, **D** flood | `RateLimitMiddleware` 10/นาที/IP; bcrypt; login error เดียวกันทั้ง user ไม่มีและรหัสผิด; forgot-password ตอบ 200 เสมอ | limiter อยู่ใน memory ต่อ process; key = `c.ClientIP()` และไม่พบ `SetTrustedProxies` (Gin default เชื่อ `X-Forwarded-For` จากทุก proxy) |
-| JWT (Go) | **S** forged token | HS256 + `JWT_SECRET`; expiry 24 h; blacklist ตอน logout | default secret `your-secret-key-change-in-production` ถ้าไม่ตั้ง env; ไม่จำกัด alg ด้วย `WithValidMethods`; compose ตั้ง `JWT_SECRET: your-production-secret-change-me` |
-| JWT (Python) | **S** | PyJWT `algorithms=["HS256"]`, test 7 cases (`test_auth.py`) | default `JWT_SECRET` hard-coded ใน `config.py` (SPEC-001 §5) |
+| JWT (Go) | **S** forged token | HS256 + `JWT_SECRET`; expiry 24 h; blacklist ตอน logout | ไม่ตั้ง หรือใช้ค่าตัวอย่าง เซิร์ฟเวอร์จะไม่เริ่ม (`CheckSigningKey`); ไม่จำกัด alg ด้วย `WithValidMethods` |
+| JWT (Python) | **S** | PyJWT `algorithms=["HS256"]`, test 7 cases (`test_auth.py`) | ไม่ตั้ง หรือใช้ค่าตัวอย่าง เซิร์ฟเวอร์จะไม่เริ่ม (`config.py`) |
 | Tenancy | **I** / **E** อ่านหรือแก้ข้อมูลของ org อื่น | org มาจาก `organization_members` ทุก request (Go HTTP, gRPC, Python) ไม่รับจาก client; SQL ทุกตัวที่ใช้ id มี `organization_id`; org อื่นได้ 404; `tenant_isolation_test.go` ครอบทุก route | บังคับใน query ของแอป ไม่มี row-level security ใน DB; `organization_members.role` ยังไม่ถูกใช้ |
 | Unified campaign approval | **E** | ต้อง login | ทุก user approve/reject ได้ ไม่มี role/approver check |
 | Approval respond | **E** / **R** | กัน approver ตอบซ้ำ | ไม่เช็กว่า approver อยู่ใน `approval_steps` |

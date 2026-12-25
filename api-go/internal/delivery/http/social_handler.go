@@ -10,15 +10,17 @@ import (
 
 type SocialHandler struct {
 	socialService *service.SocialPublishService
+	states        *service.OAuthStates
 }
 
-func NewSocialHandler(socialService *service.SocialPublishService) *SocialHandler {
-	return &SocialHandler{socialService: socialService}
+func NewSocialHandler(socialService *service.SocialPublishService, states *service.OAuthStates) *SocialHandler {
+	return &SocialHandler{socialService: socialService, states: states}
 }
 
 type ConnectAccountRequest struct {
 	Platform string `json:"platform" binding:"required,oneof=facebook instagram"`
 	Code     string `json:"code" binding:"required"`
+	State    string `json:"state" binding:"required"`
 }
 
 type CreatePostRequest struct {
@@ -35,6 +37,15 @@ type PublishRequest struct {
 	MediaURLs []string `json:"media_urls"`
 }
 
+// loginPlatform names the platform whose login page is used: Instagram accounts
+// are connected through Facebook, and come back as platform=facebook.
+func loginPlatform(platform string) string {
+	if platform == "instagram" {
+		return "facebook"
+	}
+	return platform
+}
+
 // ConnectAccount handles POST /api/v1/social/connect
 func (h *SocialHandler) ConnectAccount(c *gin.Context) {
 	var req ConnectAccountRequest
@@ -44,6 +55,11 @@ func (h *SocialHandler) ConnectAccount(c *gin.Context) {
 	}
 
 	orgID := organizationID(c)
+
+	if err := h.states.Verify(req.State, c.GetString("user_id"), orgID, loginPlatform(req.Platform)); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 
 	account, err := h.socialService.ConnectAccount(c.Request.Context(), orgID, req.Platform, req.Code)
 	if err != nil {
@@ -57,8 +73,12 @@ func (h *SocialHandler) ConnectAccount(c *gin.Context) {
 // GetOAuthURL handles GET /api/v1/social/oauth/:platform
 func (h *SocialHandler) GetOAuthURL(c *gin.Context) {
 	platform := c.Param("platform")
-	state := c.Query("state")
-	
+	state, err := h.states.Issue(c.GetString("user_id"), organizationID(c), loginPlatform(platform))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
 	var url string
 	switch platform {
 	case "facebook":

@@ -13,11 +13,12 @@ import (
 // ExternalAffiliateHandler handles HTTP requests for external affiliate integrations
 type ExternalAffiliateHandler struct {
 	service *service.ExternalAffiliateService
+	states  *service.OAuthStates
 }
 
 // NewExternalAffiliateHandler creates a new external affiliate handler
-func NewExternalAffiliateHandler(service *service.ExternalAffiliateService) *ExternalAffiliateHandler {
-	return &ExternalAffiliateHandler{service: service}
+func NewExternalAffiliateHandler(service *service.ExternalAffiliateService, states *service.OAuthStates) *ExternalAffiliateHandler {
+	return &ExternalAffiliateHandler{service: service, states: states}
 }
 
 // ConnectPlatform handles POST /api/v1/integrations/connect
@@ -32,6 +33,13 @@ func (h *ExternalAffiliateHandler) ConnectPlatform(c *gin.Context) {
 	if !exists {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
 		return
+	}
+
+	if req.AuthorizationCode != "" {
+		if err := h.states.Verify(req.State, userID.(string), organizationID(c), req.Platform); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 	}
 
 	account, err := h.service.ConnectPlatform(c.Request.Context(), userID.(string), organizationID(c), &domain.PlatformConnectionRequest{
@@ -280,9 +288,10 @@ func (h *ExternalAffiliateHandler) GenerateAffiliateLink(c *gin.Context) {
 // GetOAuthURL handles GET /api/v1/integrations/oauth/:platform
 func (h *ExternalAffiliateHandler) GetOAuthURL(c *gin.Context) {
 	platform := c.Param("platform")
-	state := c.Query("state")
-	if state == "" {
-		state = "random-state"
+	state, err := h.states.Issue(c.GetString("user_id"), organizationID(c), platform)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
 	}
 
 	url, err := h.service.GetOAuthURL(c.Request.Context(), domain.Platform(platform), state)
@@ -298,7 +307,6 @@ func (h *ExternalAffiliateHandler) GetOAuthURL(c *gin.Context) {
 func (h *ExternalAffiliateHandler) HandleOAuthCallback(c *gin.Context) {
 	platform := c.Param("platform")
 	code := c.Query("code")
-	state := c.Query("state")
 
 	if code == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Authorization code is required"})
@@ -311,6 +319,12 @@ func (h *ExternalAffiliateHandler) HandleOAuthCallback(c *gin.Context) {
 		return
 	}
 
+	state := c.Query("state")
+	if err := h.states.Verify(state, userID.(string), organizationID(c), platform); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
 	account, err := h.service.HandleOAuthCallback(c.Request.Context(), userID.(string), organizationID(c), domain.Platform(platform), code)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -319,10 +333,10 @@ func (h *ExternalAffiliateHandler) HandleOAuthCallback(c *gin.Context) {
 
 	// In production, redirect back to frontend with success
 	c.JSON(http.StatusOK, gin.H{
-		"message":     "Account connected successfully",
-		"account_id":  account.ID,
-		"platform":    account.Platform,
-		"state":       state,
+		"message":    "Account connected successfully",
+		"account_id": account.ID,
+		"platform":   account.Platform,
+		"state":      state,
 	})
 }
 

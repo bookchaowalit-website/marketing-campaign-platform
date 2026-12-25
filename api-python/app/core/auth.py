@@ -12,6 +12,15 @@ from app.core.database import get_db
 security = HTTPBearer()
 
 
+def check_signing_key(key: str) -> None:
+    """Same rule as CheckSigningKey in api-go: whoever knows the key can sign in as any user."""
+    if len(key) < 32 or key.startswith("your-"):
+        raise RuntimeError("JWT_SECRET must be a random value of at least 32 characters, the same as in api-go")
+
+
+check_signing_key(settings.JWT_SECRET)  # the API does not start without a real key
+
+
 class AuthError(Exception):
     """Authentication error."""
     def __init__(self, detail: str):

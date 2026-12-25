@@ -20,7 +20,7 @@ class Settings(BaseSettings):
 
     # Security
     SECRET_KEY: str = "your-secret-key-change-in-production"
-    JWT_SECRET: str = "your-secret-key-change-in-production"
+    JWT_SECRET: str = ""  # checked in app/core/auth.py, so migrations run without it
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
 

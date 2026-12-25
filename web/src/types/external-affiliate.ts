@@ -118,6 +118,7 @@ export interface ConnectPlatformRequest {
   platformAccountId?: string
   platformUsername?: string
   authorizationCode?: string
+  state?: string // from the OAuth URL, required with authorizationCode
 }
 
 export interface SyncAccountRequest {
