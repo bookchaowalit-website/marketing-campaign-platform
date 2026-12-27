@@ -11,22 +11,15 @@ import DeleteIcon from '@mui/icons-material/Delete'
 import AddIcon from '@mui/icons-material/Add'
 import TrendingUpIcon from '@mui/icons-material/TrendingUp'
 import TrendingDownIcon from '@mui/icons-material/TrendingDown'
-import { dashboardApi, campaignApi } from '@/lib/api-client'
-import { CustomBarChart, CustomPieChart, CustomAreaChart } from '@/components/charts'
+import { dashboardApi, campaignApi, type DashboardData } from '@/lib/api-client'
+import { CustomBarChart, CustomPieChart } from '@/components/charts'
 import { ConfirmDialog, useConfirmDialog } from '@/components/ConfirmDialog'
 import { useRouter } from 'next/navigation'
 import { formatCurrency, formatNumber } from '@/lib/utils'
 import { paletteColor } from '@/lib/palette'
-
-interface DashboardData {
-  total_campaigns: number
-  active_campaigns: number
-  total_spend: number
-  total_revenue: number
-  roi: number
-  conversion_rate: number
-  top_channels: { name: string; value: number }[]
-}
+import { LoadError } from '@/components/LoadError'
+import { EmptyState } from '@/components/EmptyState'
+import CampaignIcon from '@mui/icons-material/Campaign'
 
 interface Campaign {
   id: string
@@ -43,46 +36,6 @@ interface Campaign {
   budget_utilization: number
 }
 
-const defaultDashboard: DashboardData = {
-  total_campaigns: 12,
-  active_campaigns: 5,
-  total_spend: 45280,
-  total_revenue: 128450,
-  roi: 183.6,
-  conversion_rate: 3.24,
-  top_channels: [
-    { name: 'Google Ads', value: 45 },
-    { name: 'Facebook', value: 30 },
-    { name: 'Organic', value: 15 },
-    { name: 'Email', value: 10 },
-  ],
-}
-
-const defaultCampaigns: Campaign[] = [
-  { id: '10000000-0000-0000-0000-000000000001', name: 'Summer Sale 2024', type: 'SEM', status: 'active', budget: 10000, spent: 6500, impressions: 125000, clicks: 4500, conversions: 180, ctr: 3.6, conversion_rate: 4.0, budget_utilization: 65 },
-  { id: '10000000-0000-0000-0000-000000000002', name: 'SEO Organic Growth', type: 'SEO', status: 'active', budget: 5000, spent: 3200, impressions: 85000, clicks: 3200, conversions: 95, ctr: 3.8, conversion_rate: 3.0, budget_utilization: 64 },
-  { id: '10000000-0000-0000-0000-000000000003', name: 'Facebook Brand Awareness', type: 'Social', status: 'paused', budget: 8000, spent: 4100, impressions: 250000, clicks: 8900, conversions: 220, ctr: 3.6, conversion_rate: 2.5, budget_utilization: 51 },
-  { id: '10000000-0000-0000-0000-000000000004', name: 'Email Retargeting Q2', type: 'Email', status: 'completed', budget: 3000, spent: 2850, impressions: 45000, clicks: 2100, conversions: 310, ctr: 4.7, conversion_rate: 14.8, budget_utilization: 95 },
-]
-
-// Sample data for charts
-const revenueData = [
-  { name: 'Jan', revenue: 45000, spend: 12000 },
-  { name: 'Feb', revenue: 52000, spend: 15000 },
-  { name: 'Mar', revenue: 48000, spend: 14000 },
-  { name: 'Apr', revenue: 61000, spend: 18000 },
-  { name: 'May', revenue: 55000, spend: 16000 },
-  { name: 'Jun', revenue: 72000, spend: 22000 },
-]
-
-const campaignPerformanceData = [
-  { name: 'SEM', conversions: 450, spend: 25000 },
-  { name: 'SEO', conversions: 280, spend: 12000 },
-  { name: 'Social', conversions: 320, spend: 18000 },
-  { name: 'Email', conversions: 520, spend: 8000 },
-  { name: 'Display', conversions: 180, spend: 15000 },
-]
-
 export default function DashboardPage() {
   const { user } = useAuth()
   const toast = useToast()
@@ -90,19 +43,22 @@ export default function DashboardPage() {
   const queryClient = useQueryClient()
   const confirmDialog = useConfirmDialog()
 
-  const { data: dashboard, isLoading: dashboardLoading } = useQuery<DashboardData>({
+  const { data: dashboard, isLoading: dashboardLoading, isError: dashboardFailed } = useQuery<DashboardData>({
     queryKey: ['dashboard'],
     queryFn: () => dashboardApi.getOverview(),
     staleTime: 5 * 60 * 1000, // 5 minutes
   })
 
-  const { data: campaignsResponse, isLoading: campaignsLoading } = useQuery({
+  const { data: campaignsResponse, isLoading: campaignsLoading, isError: campaignsFailed } = useQuery({
     queryKey: ['campaigns-list'],
     queryFn: () => campaignApi.getAll(10, 0),
     staleTime: 5 * 60 * 1000,
   })
 
-  const campaigns = campaignsResponse?.campaigns || []
+  const campaigns = campaignsResponse?.campaigns ?? []
+  const byType = dashboard?.by_type ?? []
+  const topChannels = dashboard?.top_channels ?? []
+  const revenueRecorded = dashboard?.revenue_recorded === true
 
   // Mutations for campaign actions
   const pauseMutation = useMutation({
@@ -133,10 +89,10 @@ export default function DashboardPage() {
   })
 
   const stats = [
-    { label: 'Total Revenue', value: formatCurrency(dashboard?.total_revenue || 0), color: 'success.main', icon: TrendingUpIcon },
-    { label: 'Total Spend', value: formatCurrency(dashboard?.total_spend || 0), color: 'error.main', icon: TrendingDownIcon },
-    { label: 'ROI', value: `${dashboard?.roi?.toFixed(1) || '0'}%`, color: 'info.main', icon: TrendingUpIcon },
-    { label: 'Conversion Rate', value: `${dashboard?.conversion_rate?.toFixed(2) || '0'}%`, color: 'secondary.main', icon: TrendingUpIcon },
+    { label: 'Total Revenue', value: revenueRecorded ? formatCurrency(dashboard?.total_revenue ?? 0) : '–', color: 'success.main', icon: TrendingUpIcon },
+    { label: 'Total Spend', value: formatCurrency(dashboard?.total_spend ?? 0), color: 'error.main', icon: TrendingDownIcon },
+    { label: 'ROI', value: revenueRecorded ? `${(dashboard?.roi ?? 0).toFixed(1)}%` : '–', color: 'info.main', icon: TrendingUpIcon },
+    { label: 'Conversion Rate', value: `${(dashboard?.conversion_rate ?? 0).toFixed(2)}%`, color: 'secondary.main', icon: TrendingUpIcon },
   ]
 
   const getStatusColor = (status: string): 'success' | 'warning' | 'default' | 'info' => {
@@ -177,6 +133,13 @@ export default function DashboardPage() {
         </Button>
       </Box>
 
+      {dashboardFailed && <LoadError what="the dashboard figures" />}
+      {!dashboardLoading && !dashboardFailed && !revenueRecorded && (
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          No revenue recorded yet
+        </Typography>
+      )}
+
       {/* Stats Grid */}
       <Grid container spacing={3} sx={{ mb: 4 }}>
         {stats.map((stat, i) => (
@@ -195,7 +158,7 @@ export default function DashboardPage() {
                         {stat.value}
                       </Typography>
                       <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-                        {dashboard?.active_campaigns || 0} active campaigns
+                        {dashboard?.active_campaigns ?? 0} active campaigns
                       </Typography>
                     </Box>
                     <Box sx={{
@@ -219,19 +182,25 @@ export default function DashboardPage() {
       {/* Charts Row */}
       <Grid container spacing={3} sx={{ mb: 4 }}>
         <Grid item xs={12} md={8}>
-          <Card>
+          <Card sx={{ height: '100%' }}>
             <CardContent>
               <Typography variant="h6" fontWeight="bold" sx={{ mb: 2 }}>
-                Revenue vs Spend Trend
+                Campaign Performance by Type
               </Typography>
-              <CustomAreaChart
-                data={revenueData}
-                areas={[
-                  { dataKey: 'revenue', color: '#10b981', name: 'Revenue' },
-                  { dataKey: 'spend', color: '#ef4444', name: 'Spend' },
-                ]}
-                height={280}
-              />
+              {dashboardLoading ? (
+                <Skeleton height={250} />
+              ) : byType.length === 0 ? (
+                <EmptyState icon={CampaignIcon} title="No campaign data yet" description="Performance by type appears once campaigns have results." />
+              ) : (
+                <CustomBarChart
+                  data={byType}
+                  bars={[
+                    { dataKey: 'conversions', color: '#2563eb', name: 'Conversions' },
+                    { dataKey: 'spend', color: '#f59e0b', name: 'Spend ($)' },
+                  ]}
+                  height={250}
+                />
+              )}
             </CardContent>
           </Card>
         </Grid>
@@ -241,33 +210,22 @@ export default function DashboardPage() {
               <Typography variant="h6" fontWeight="bold" sx={{ mb: 2 }}>
                 Traffic by Channel
               </Typography>
-              <CustomPieChart
-                data={dashboard?.top_channels || defaultDashboard.top_channels}
-                height={280}
-                innerRadius={50}
-                outerRadius={90}
-              />
+              {dashboardLoading ? (
+                <Skeleton height={250} />
+              ) : topChannels.length === 0 ? (
+                <EmptyState icon={CampaignIcon} title="No clicks yet" description="Channels appear once campaigns record clicks." />
+              ) : (
+                <CustomPieChart
+                  data={topChannels}
+                  height={280}
+                  innerRadius={50}
+                  outerRadius={90}
+                />
+              )}
             </CardContent>
           </Card>
         </Grid>
       </Grid>
-
-      {/* Campaign Performance Chart */}
-      <Card sx={{ mb: 4 }}>
-        <CardContent>
-          <Typography variant="h6" fontWeight="bold" sx={{ mb: 2 }}>
-            Campaign Performance by Type
-          </Typography>
-          <CustomBarChart
-            data={campaignPerformanceData}
-            bars={[
-              { dataKey: 'conversions', color: '#2563eb', name: 'Conversions' },
-              { dataKey: 'spend', color: '#f59e0b', name: 'Spend ($)' },
-            ]}
-            height={250}
-          />
-        </CardContent>
-      </Card>
 
       {/* Campaigns Table */}
       <Card>
@@ -276,12 +234,15 @@ export default function DashboardPage() {
             <Typography variant="h6" fontWeight="bold">
               Recent Campaigns
             </Typography>
-            <Button size="small" variant="outlined">
+            <Button size="small" variant="outlined" onClick={() => router.push('/campaigns')}>
               View All
             </Button>
           </Box>
+          {campaignsFailed && <LoadError what="campaigns" />}
           {campaignsLoading ? (
             <Skeleton height={200} />
+          ) : campaignsFailed ? null : campaigns.length === 0 ? (
+            <EmptyState icon={CampaignIcon} title="No campaigns yet" description="Create a campaign to see it here." actionLabel="New Campaign" onAction={() => router.push('/campaigns')} />
           ) : (
             <TableContainer>
               <Table>

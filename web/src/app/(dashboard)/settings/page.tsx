@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, useCallback, ChangeEvent, FormEvent } from 'react'
+import { useState } from 'react'
+import Link from 'next/link'
 import { useAuth } from '@/hooks/useAuth'
 import { useThemeMode } from '@/hooks/useTheme'
 import { useToast } from '@/hooks/useToast'
@@ -36,8 +37,7 @@ import {
   ListItemSecondaryAction,
   Chip,
   InputAdornment,
-  Link,
-} from '@mui/material'
+  } from '@mui/material'
 import {
   CloudUpload as CloudUploadIcon,
   Visibility as VisibilityIcon,
@@ -134,39 +134,10 @@ function SettingsCard({
 // ============================================================
 // Tab 1: Profile
 // ============================================================
+// The server has no route to change the profile, so it is shown, not edited.
 function ProfileTab() {
   const { user } = useAuth()
-  const toast = useToast()
-  const [fullName, setFullName] = useState(user?.full_name || '')
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
-
-  const handleAvatarUpload = useCallback((e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (file) {
-      const url = URL.createObjectURL(file)
-      setAvatarUrl(url)
-      toast.info('Avatar selected. Upload will be saved when you click Save.')
-    }
-  }, [toast])
-
-  const handleSave = async () => {
-    if (!fullName.trim()) {
-      toast.error('Full name is required')
-      return
-    }
-    setSaving(true)
-    try {
-      // Placeholder: call profile update API
-      // await authApi.updateProfile({ full_name: fullName })
-      await new Promise((r) => setTimeout(r, 500))
-      toast.success('Profile updated successfully')
-    } catch {
-      toast.error('Failed to update profile')
-    } finally {
-      setSaving(false)
-    }
-  }
+  const fullName = user?.full_name || ''
 
   const initials = fullName
     .split(' ')
@@ -177,88 +148,29 @@ function ProfileTab() {
 
   return (
     <Box>
-      {/* Avatar Section */}
-      <SettingsCard title="Profile Photo" description="Upload a profile photo to personalize your account.">
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 3 }}>
-          <Avatar
-            src={avatarUrl || undefined}
-            sx={{ width: 96, height: 96, fontSize: '2rem', bgcolor: 'primary.main', color: 'white' }}
-          >
+      <SettingsCard title="Personal Information" description="Your account details.">
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 3, mb: 3 }}>
+          <Avatar sx={{ width: 96, height: 96, fontSize: '2rem', bgcolor: 'primary.main', color: 'white' }}>
             {initials || '?'}
           </Avatar>
-          <Box>
-            <input
-              accept="image/*"
-              type="file"
-              id="avatar-upload"
-              hidden
-              onChange={handleAvatarUpload}
-            />
-            <label htmlFor="avatar-upload">
-              <Button
-                variant="outlined"
-                component="span"
-                startIcon={<CloudUploadIcon />}
-                size="small"
-              >
-                Upload Photo
-              </Button>
-            </label>
-            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
-              JPG, PNG or GIF. Max 2MB.
-            </Typography>
-          </Box>
         </Box>
-      </SettingsCard>
-
-      {/* Personal Info */}
-      <SettingsCard title="Personal Information" description="Update your personal details.">
         <Grid container spacing={3}>
           <Grid item xs={12}>
-            <TextField
-              fullWidth
-              label="Full Name"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              placeholder="Enter your full name"
-            />
+            <TextField fullWidth label="Full Name" value={fullName} InputProps={{ readOnly: true }} />
           </Grid>
           <Grid item xs={12} sm={6}>
-            <TextField
-              fullWidth
-              label="Email"
-              value={user?.email || ''}
-              InputProps={{ readOnly: true }}
-              helperText={
-                <span>
-                  To change your email,{' '}
-                  <Link href="#" underline="hover" onClick={() => toast.info('Change email flow coming soon!')}>
-                    click here
-                  </Link>
-                </span>
-              }
-            />
+            <TextField fullWidth label="Email" value={user?.email || ''} InputProps={{ readOnly: true }} />
           </Grid>
           <Grid item xs={12} sm={6}>
             <TextField
               fullWidth
               label="Role"
-              value={user?.role || 'user'}
+              value={user?.role || ''}
               InputProps={{ readOnly: true }}
               helperText="Contact an administrator to change your role"
             />
           </Grid>
         </Grid>
-        <Box sx={{ mt: 3, display: 'flex', justifyContent: 'flex-end' }}>
-          <Button
-            variant="contained"
-            startIcon={saving ? <CircularProgress size={20} color="inherit" /> : <SaveIcon />}
-            onClick={handleSave}
-            disabled={saving}
-          >
-            {saving ? 'Saving...' : 'Save Changes'}
-          </Button>
-        </Box>
       </SettingsCard>
     </Box>
   )
@@ -267,232 +179,15 @@ function ProfileTab() {
 // ============================================================
 // Tab 2: Security
 // ============================================================
+// The server has no route to change a password from here, no two-factor
+// setup and no session list, so this tab only points to the reset flow.
 function SecurityTab() {
-  const toast = useToast()
-  const [currentPassword, setCurrentPassword] = useState('')
-  const [newPassword, setNewPassword] = useState('')
-  const [confirmPassword, setConfirmPassword] = useState('')
-  const [showCurrent, setShowCurrent] = useState(false)
-  const [showNew, setShowNew] = useState(false)
-  const [showConfirm, setShowConfirm] = useState(false)
-  const [changing, setChanging] = useState(false)
-  const [twoFactorEnabled, setTwoFactorEnabled] = useState(false)
-
-  const strength = getPasswordStrength(newPassword)
-
-  const passwordsMatch = newPassword === confirmPassword && confirmPassword.length > 0
-  const canChangePassword =
-    currentPassword.length > 0 &&
-    newPassword.length >= 8 &&
-    passwordsMatch
-
-  const handleChangePassword = async () => {
-    if (!canChangePassword) return
-    setChanging(true)
-    try {
-      // Placeholder: await authApi.changePassword({ current_password, new_password })
-      await new Promise((r) => setTimeout(r, 800))
-      setCurrentPassword('')
-      setNewPassword('')
-      setConfirmPassword('')
-      toast.success('Password changed successfully')
-    } catch {
-      toast.error('Failed to change password')
-    } finally {
-      setChanging(false)
-    }
-  }
-
-  const mockSessions = [
-    { device: 'Chrome on Windows', location: 'Bangkok, TH', lastActive: 'Just now', type: 'laptop' as const, current: true },
-    { device: 'Safari on iPhone', location: 'Bangkok, TH', lastActive: '2 hours ago', type: 'phone' as const, current: false },
-    { device: 'Firefox on macOS', location: 'Chiang Mai, TH', lastActive: '3 days ago', type: 'laptop' as const, current: false },
-  ]
-
-  const sessionIconMap = {
-    laptop: <LaptopIcon fontSize="small" />,
-    phone: <PhoneIcon fontSize="small" />,
-    tablet: <TabletIcon fontSize="small" />,
-  }
-
   return (
     <Box>
-      {/* Change Password */}
-      <SettingsCard title="Change Password" description="Ensure your account stays secure by using a strong password.">
-        <Grid container spacing={3}>
-          <Grid item xs={12}>
-            <TextField
-              fullWidth
-              label="Current Password"
-              type={showCurrent ? 'text' : 'password'}
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              InputProps={{
-                endAdornment: (
-                  <InputAdornment position="end">
-                    <IconButton onClick={() => setShowCurrent(!showCurrent)} edge="end">
-                      {showCurrent ? <VisibilityOffIcon /> : <VisibilityIcon />}
-                    </IconButton>
-                  </InputAdornment>
-                ),
-              }}
-            />
-          </Grid>
-          <Grid item xs={12}>
-            <TextField
-              fullWidth
-              label="New Password"
-              type={showNew ? 'text' : 'password'}
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              InputProps={{
-                endAdornment: (
-                  <InputAdornment position="end">
-                    <IconButton onClick={() => setShowNew(!showNew)} edge="end">
-                      {showNew ? <VisibilityOffIcon /> : <VisibilityIcon />}
-                    </IconButton>
-                  </InputAdornment>
-                ),
-              }}
-              helperText="Minimum 8 characters"
-            />
-            {newPassword.length > 0 && (
-              <Box sx={{ mt: 1.5 }}>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5 }}>
-                  <Box
-                    sx={{
-                      flex: 1,
-                      height: 6,
-                      borderRadius: 3,
-                      bgcolor: 'grey.200',
-                      overflow: 'hidden',
-                    }}
-                  >
-                    <Box
-                      sx={{
-                        height: '100%',
-                        width: `${(strength.score / 5) * 100}%`,
-                        bgcolor: `${strength.color}.main`,
-                        borderRadius: 3,
-                        transition: 'width 0.3s, background-color 0.3s',
-                      }}
-                    />
-                  </Box>
-                  <Chip
-                    label={strength.label}
-                    size="small"
-                    color={strength.color as any}
-                    variant="outlined"
-                    sx={{ minWidth: 60 }}
-                  />
-                </Box>
-              </Box>
-            )}
-          </Grid>
-          <Grid item xs={12}>
-            <TextField
-              fullWidth
-              label="Confirm New Password"
-              type={showConfirm ? 'text' : 'password'}
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              error={confirmPassword.length > 0 && !passwordsMatch}
-              helperText={
-                confirmPassword.length > 0 && !passwordsMatch
-                  ? 'Passwords do not match'
-                  : passwordsMatch
-                    ? 'Passwords match'
-                    : ''
-              }
-              InputProps={{
-                endAdornment: (
-                  <InputAdornment position="end">
-                    <IconButton onClick={() => setShowConfirm(!showConfirm)} edge="end">
-                      {showConfirm ? <VisibilityOffIcon /> : <VisibilityIcon />}
-                    </IconButton>
-                  </InputAdornment>
-                ),
-              }}
-            />
-          </Grid>
-        </Grid>
-        <Box sx={{ mt: 3, display: 'flex', justifyContent: 'flex-end' }}>
-          <Button
-            variant="contained"
-            startIcon={changing ? <CircularProgress size={20} color="inherit" /> : <SecurityIcon />}
-            onClick={handleChangePassword}
-            disabled={!canChangePassword || changing}
-          >
-            {changing ? 'Changing...' : 'Change Password'}
-          </Button>
-        </Box>
-      </SettingsCard>
-
-      {/* Two-Factor Authentication */}
-      <SettingsCard title="Two-Factor Authentication" description="Add an extra layer of security to your account.">
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <Box>
-            <Typography variant="body1" fontWeight="medium">
-              Authenticator App
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              {twoFactorEnabled
-                ? 'Two-factor authentication is enabled'
-                : 'Protect your account with an authenticator app'}
-            </Typography>
-          </Box>
-          <FormControlLabel
-            control={
-              <Switch
-                checked={twoFactorEnabled}
-                onChange={(e) => {
-                  setTwoFactorEnabled(e.target.checked)
-                  toast.info(e.target.checked ? '2FA setup coming soon!' : '2FA disabled')
-                }}
-              />
-            }
-            label=""
-            labelPlacement="start"
-          />
-        </Box>
-      </SettingsCard>
-
-      {/* Active Sessions */}
-      <SettingsCard title="Active Sessions" description="Manage devices where you are currently logged in.">
-        <List disablePadding>
-          {mockSessions.map((session, idx) => (
-            <Box key={idx}>
-              <ListItem>
-                <ListItemAvatar>
-                  <Avatar sx={{ bgcolor: session.current ? 'primary.main' : 'grey.300' }}>
-                    {sessionIconMap[session.type]}
-                  </Avatar>
-                </ListItemAvatar>
-                <ListItemText
-                  primary={
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                      {session.device}
-                      {session.current && (
-                        <Chip label="Current" size="small" color="primary" variant="outlined" />
-                      )}
-                    </Box>
-                  }
-                  secondary={`${session.location} - Last active: ${session.lastActive}`}
-                />
-                <ListItemSecondaryAction>
-                  {!session.current && (
-                    <Tooltip title="Revoke session">
-                      <Button size="small" color="error" variant="outlined">
-                        Revoke
-                      </Button>
-                    </Tooltip>
-                  )}
-                </ListItemSecondaryAction>
-              </ListItem>
-              {idx < mockSessions.length - 1 && <Divider />}
-            </Box>
-          ))}
-        </List>
+      <SettingsCard title="Password" description="Change your password with the reset link sent to your email.">
+        <Button variant="outlined" component={Link} href="/forgot-password">
+          Reset password
+        </Button>
       </SettingsCard>
     </Box>
   )
@@ -524,8 +219,6 @@ function PreferencesTab() {
   const handleSave = async () => {
     setSaving(true)
     try {
-      // Placeholder: await settingsApi.savePreferences({ theme, language, timezone, dateFormat, itemsPerPage })
-      await new Promise((r) => setTimeout(r, 500))
       localStorage.setItem('preferences', JSON.stringify({ theme, language, timezone, dateFormat, itemsPerPage }))
       toast.success('Preferences saved successfully')
     } catch {
@@ -686,8 +379,6 @@ function NotificationsTab() {
   const handleSave = async () => {
     setSaving(true)
     try {
-      // Placeholder: await notificationApi.updatePreferences({ email: emailNotifs, push: pushNotifs })
-      await new Promise((r) => setTimeout(r, 500))
       localStorage.setItem('notificationPreferences', JSON.stringify({ email: emailNotifs, push: pushNotifs }))
       toast.success('Notification preferences saved')
     } catch {
@@ -821,193 +512,14 @@ function NotificationsTab() {
 // ============================================================
 // Tab 5: Integrations
 // ============================================================
-interface IntegrationCard {
-  name: string
-  description: string
-  icon: string
-  connected: boolean
-  category: string
-  lastSync?: string
-  manageUrl?: string
-  connectAction: string
-}
-
 function IntegrationsTab() {
-  const toast = useToast()
-
-  const integrations: IntegrationCard[] = [
-    {
-      name: 'Google Ads',
-      description: 'Manage Google Ads campaigns and track performance metrics',
-      icon: 'G',
-      connected: true,
-      category: 'Advertising',
-      lastSync: '5 minutes ago',
-      manageUrl: '#',
-      connectAction: 'Manage',
-    },
-    {
-      name: 'Facebook Ads',
-      description: 'Run and monitor Facebook advertising campaigns',
-      icon: 'f',
-      connected: true,
-      category: 'Advertising',
-      lastSync: '1 hour ago',
-      manageUrl: '#',
-      connectAction: 'Manage',
-    },
-    {
-      name: 'Google Analytics',
-      description: 'Track website traffic and user behavior analytics',
-      icon: 'GA',
-      connected: true,
-      category: 'Analytics',
-      lastSync: 'Just now',
-      manageUrl: '#',
-      connectAction: 'Manage',
-    },
-    {
-      name: 'Mailchimp',
-      description: 'Sync email lists and manage email campaigns',
-      icon: 'M',
-      connected: false,
-      category: 'Email',
-      connectAction: 'Connect',
-    },
-    {
-      name: 'Shopee',
-      description: 'Connect your Shopee store for e-commerce integration',
-      icon: 'S',
-      connected: false,
-      category: 'E-commerce',
-      connectAction: 'Connect',
-    },
-    {
-      name: 'TikTok Ads',
-      description: 'Create and manage TikTok advertising campaigns',
-      icon: 'T',
-      connected: false,
-      category: 'Advertising',
-      connectAction: 'Connect',
-    },
-  ]
-
-  const statusColor = (connected: boolean, lastSync?: string) => {
-    if (!connected) return 'default'
-    if (lastSync?.includes('Just now') || lastSync?.includes('minute')) return 'success'
-    if (lastSync?.includes('hour')) return 'warning'
-    return 'error'
-  }
-
-  const statusLabel = (connected: boolean, lastSync?: string) => {
-    if (!connected) return 'Not Connected'
-    return `Connected - ${lastSync || 'Unknown'}`
-  }
-
-  const handleConnect = (name: string) => {
-    toast.info(`${name} integration setup coming soon!`)
-  }
-
-  const handleManage = (name: string) => {
-    toast.info(`Opening ${name} management...`)
-  }
-
   return (
     <Box>
-      <Alert severity="info" sx={{ mb: 3 }}>
-        Connect your favorite platforms to manage campaigns, analytics, and e-commerce from one place.
-      </Alert>
-
-      <Grid container spacing={3}>
-        {integrations.map((integration) => (
-          <Grid item xs={12} sm={6} md={4} key={integration.name}>
-            <Card
-              sx={{
-                height: '100%',
-                display: 'flex',
-                flexDirection: 'column',
-                border: integration.connected ? '2px solid' : '1px solid',
-                borderColor: integration.connected ? 'success.light' : 'grey.200',
-                transition: 'box-shadow 0.2s',
-                '&:hover': { boxShadow: 6 },
-              }}
-            >
-              <CardContent sx={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-                {/* Header */}
-                <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', mb: 2 }}>
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-                    <Avatar
-                      sx={{
-                        width: 40,
-                        height: 40,
-                        bgcolor: integration.connected ? 'primary.main' : 'grey.300',
-                        fontSize: '1rem',
-                        fontWeight: 'bold',
-                      }}
-                    >
-                      {integration.icon}
-                    </Avatar>
-                    <Box>
-                      <Typography variant="subtitle1" fontWeight="bold">
-                        {integration.name}
-                      </Typography>
-                      <Chip label={integration.category} size="small" variant="outlined" sx={{ mt: 0.5 }} />
-                    </Box>
-                  </Box>
-                  {integration.connected ? (
-                    <CheckCircleIcon color="success" fontSize="small" />
-                  ) : (
-                    <WarningIcon color="disabled" fontSize="small" />
-                  )}
-                </Box>
-
-                {/* Description */}
-                <Typography variant="body2" color="text.secondary" sx={{ mb: 2, flex: 1 }}>
-                  {integration.description}
-                </Typography>
-
-                {/* Status */}
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
-                  <Box
-                    sx={{
-                      width: 8,
-                      height: 8,
-                      borderRadius: '50%',
-                      bgcolor: `${statusColor(integration.connected, integration.lastSync)}.main`,
-                    }}
-                  />
-                  <Typography variant="caption" color="text.secondary">
-                    {statusLabel(integration.connected, integration.lastSync)}
-                  </Typography>
-                </Box>
-
-                {/* Action Button */}
-                {integration.connected ? (
-                  <Button
-                    fullWidth
-                    variant="outlined"
-                    size="small"
-                    endIcon={<OpenInNewIcon />}
-                    onClick={() => handleManage(integration.name)}
-                  >
-                    {integration.connectAction}
-                  </Button>
-                ) : (
-                  <Button
-                    fullWidth
-                    variant="contained"
-                    size="small"
-                    startIcon={<AddIcon />}
-                    onClick={() => handleConnect(integration.name)}
-                  >
-                    {integration.connectAction}
-                  </Button>
-                )}
-              </CardContent>
-            </Card>
-          </Grid>
-        ))}
-      </Grid>
+      <SettingsCard title="Integrations" description="Connect and manage your platforms on the integrations page.">
+        <Button variant="contained" component={Link} href="/integrations" endIcon={<OpenInNewIcon />}>
+          Open integrations
+        </Button>
+      </SettingsCard>
     </Box>
   )
 }

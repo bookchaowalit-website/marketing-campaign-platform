@@ -113,6 +113,12 @@ func TestCallsAreLimitedToTheCallersOrganization(t *testing.T) {
 			t.Errorf("dashboard: got %v %v, want %d", dashboard, err, want)
 		}
 	}
+	if got, err := campaigns.GetCampaign(alpha, &pb.GetCampaignRequest{Id: campaign}); err != nil || got.Id != campaign || got.Name == "" || got.Status != "active" || got.StartDate == "" {
+		t.Errorf("the answer must hold the campaign: %v %v", got, err)
+	}
+	if _, err := campaigns.CreateCampaign(alpha, &pb.CreateCampaignRequest{Name: "New"}); status.Code(err) != codes.Unimplemented {
+		t.Errorf("a call that stores nothing must not report success: %v", err)
+	}
 	if answer, err := campaigns.PauseCampaign(alpha, &pb.PauseCampaignRequest{Id: campaign}); err != nil || !answer.Success || stored() != "paused" {
 		t.Errorf("pause by the owner: %v %v", answer, err)
 	}

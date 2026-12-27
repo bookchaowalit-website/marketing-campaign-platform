@@ -1,101 +1,60 @@
 'use client'
 
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Box, Card, CardContent, Typography, Grid, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Chip, Skeleton, LinearProgress } from '@mui/material'
-import TrendingUpIcon from '@mui/icons-material/TrendingUp'
-import TrendingDownIcon from '@mui/icons-material/TrendingDown'
-import TrendingFlatIcon from '@mui/icons-material/TrendingFlat'
+import { Box, Card, CardContent, Typography, Grid, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Chip, Skeleton, LinearProgress, TextField, Button, Alert } from '@mui/material'
+import SearchIcon from '@mui/icons-material/Search'
 import { seoApi } from '@/lib/api-client'
 import { formatNumber } from '@/lib/utils'
+import { LoadError } from '@/components/LoadError'
+import { EmptyState } from '@/components/EmptyState'
 
-interface SEOMetrics {
-  organic_traffic: number
-  keywords_tracked: number
-  avg_position: number
-  domain_authority: number
-  page_speed_score: number
-  backlinks: number
-  referring_domains: number
-}
+const DOMAIN_KEY = 'seo-domain'
 
-interface KeywordRanking {
-  keyword: string
-  position: number
-  volume: number
-  difficulty: number
-  trend: string
-}
-
-const defaultMetrics: SEOMetrics = {
-  organic_traffic: 125000,
-  keywords_tracked: 450,
-  avg_position: 12.5,
-  domain_authority: 65,
-  page_speed_score: 78,
-  backlinks: 12500,
-  referring_domains: 850,
-}
-
-const defaultKeywords: KeywordRanking[] = [
-  { keyword: 'marketing automation', position: 3, volume: 12000, difficulty: 65, trend: 'up' },
-  { keyword: 'saas marketing tools', position: 5, volume: 8500, difficulty: 55, trend: 'up' },
-  { keyword: 'email marketing software', position: 12, volume: 15000, difficulty: 70, trend: 'down' },
-  { keyword: 'campaign management', position: 8, volume: 6000, difficulty: 45, trend: 'stable' },
-  { keyword: 'marketing analytics', position: 2, volume: 9500, difficulty: 50, trend: 'up' },
-]
+const orDash = (value: number | null | undefined, format: (n: number) => string = (n) => n.toString()) =>
+  value === null || value === undefined ? '–' : format(value)
 
 export default function SEOPage() {
-  const { data: metrics, isLoading: metricsLoading } = useQuery<SEOMetrics>({
-    queryKey: ['seo-metrics'],
-    queryFn: async () => {
-      // The API returns { metrics: {...}, recommendations: [] } with
-      // snake_case field names that don't all match this page's local
-      // shape (real API: keywords, page_speed; no referring_domains).
-      const { metrics: m } = await seoApi.getMetrics('example.com')
-      return {
-        organic_traffic: m.organic_traffic,
-        keywords_tracked: m.keywords,
-        avg_position: m.avg_position,
-        domain_authority: m.domain_authority,
-        page_speed_score: m.page_speed,
-        backlinks: m.backlinks,
-        referring_domains: 0,
-      }
-    },
-    initialData: defaultMetrics,
+  // The domain the user typed last time, kept in this browser.
+  const saved = typeof window === 'undefined' ? '' : (localStorage.getItem(DOMAIN_KEY) ?? '')
+  const [domainInput, setDomainInput] = useState(saved)
+  const [domain, setDomain] = useState(saved)
+
+  const saveDomain = () => {
+    const value = domainInput.trim()
+    if (value) localStorage.setItem(DOMAIN_KEY, value)
+    else localStorage.removeItem(DOMAIN_KEY)
+    setDomain(value)
+  }
+
+  const { data: sourcesData, isLoading: sourcesLoading, isError: sourcesFailed } = useQuery({
+    queryKey: ['seo-sources'],
+    queryFn: () => seoApi.getSources(),
+  })
+  const noSource = !sourcesLoading && !sourcesFailed && (sourcesData?.sources ?? []).length === 0
+  const ready = domain !== '' && !!sourcesData && !noSource
+
+  const { data: metricsData, isLoading: metricsLoading, isError: metricsFailed } = useQuery({
+    queryKey: ['seo-metrics', domain],
+    queryFn: () => seoApi.getMetrics(domain),
+    enabled: ready,
   })
 
-  const { data: keywords, isLoading: keywordsLoading } = useQuery<KeywordRanking[]>({
-    queryKey: ['seo-keywords'],
-    queryFn: async () => {
-      // The API returns `search_volume`, not `volume`.
-      const raw: Array<{ keyword: string; position: number; search_volume: number; difficulty: number; trend: string }> =
-        await seoApi.getKeywords('example.com')
-      return raw.map((kw) => ({
-        keyword: kw.keyword,
-        position: kw.position,
-        volume: kw.search_volume,
-        difficulty: kw.difficulty,
-        trend: kw.trend,
-      }))
-    },
-    initialData: defaultKeywords,
+  const { data: keywordsData, isLoading: keywordsLoading, isError: keywordsFailed } = useQuery({
+    queryKey: ['seo-keywords', domain],
+    queryFn: () => seoApi.getKeywords(domain),
+    enabled: ready,
   })
+
+  const metrics = metricsData?.metrics
+  const keywords = keywordsData?.keywords ?? []
 
   const stats = [
-    { label: 'Organic Traffic', value: formatNumber(metrics?.organic_traffic || 0), color: 'success.main' },
-    { label: 'Keywords Tracked', value: metrics?.keywords_tracked?.toString() || '0', color: 'primary.main' },
-    { label: 'Avg. Position', value: metrics?.avg_position?.toFixed(1) || '0', color: 'secondary.main' },
-    { label: 'Domain Authority', value: metrics?.domain_authority?.toString() || '0', color: 'warning.main' },
+    { label: 'Organic Traffic', value: orDash(metrics?.organic_traffic, formatNumber), color: 'success.main' },
+    { label: 'Keywords Tracked', value: orDash(metrics?.keywords), color: 'primary.main' },
+    { label: 'Avg. Position', value: orDash(metrics?.avg_position, (n) => n.toFixed(1)), color: 'secondary.main' },
+    { label: 'Domain Authority', value: orDash(metrics?.domain_authority), color: 'warning.main' },
   ]
-
-  const getTrendIcon = (trend: string) => {
-    switch (trend) {
-      case 'up': return <TrendingUpIcon fontSize="small" color="success" />
-      case 'down': return <TrendingDownIcon fontSize="small" color="error" />
-      default: return <TrendingFlatIcon fontSize="small" color="action" />
-    }
-  }
 
   return (
     <Box>
@@ -108,149 +67,160 @@ export default function SEOPage() {
         </Typography>
       </Box>
 
-      {/* Stats Grid */}
-      <Grid container spacing={3} sx={{ mb: 4 }}>
-        {stats.map((stat, i) => (
-          <Grid item xs={12} sm={6} md={3} key={i}>
-            <Card>
+      <Box sx={{ mb: 3, display: 'flex', gap: 1 }}>
+        <TextField
+          size="small"
+          label="Your domain"
+          placeholder="yourdomain.com"
+          value={domainInput}
+          onChange={(e) => setDomainInput(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') saveDomain() }}
+          sx={{ minWidth: 280 }}
+        />
+        <Button variant="contained" onClick={saveDomain}>Show metrics</Button>
+      </Box>
+
+      {sourcesFailed && <LoadError what="the SEO data sources" />}
+      {noSource && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          No SEO data source is connected yet.
+        </Alert>
+      )}
+
+      {domain === '' && !noSource && !sourcesFailed && (
+        <EmptyState icon={SearchIcon} title="Enter your domain" description="Type your domain above to see its SEO metrics and keyword rankings." />
+      )}
+
+      {ready && (
+        <>
+          {metricsFailed && <LoadError what="SEO metrics" />}
+
+          {/* Stats Grid */}
+          {!metricsFailed && (
+            <Grid container spacing={3} sx={{ mb: 4 }}>
+              {stats.map((stat, i) => (
+                <Grid item xs={12} sm={6} md={3} key={i}>
+                  <Card>
+                    <CardContent>
+                      {metricsLoading ? (
+                        <Skeleton height={60} />
+                      ) : (
+                        <>
+                          <Typography variant="body2" color="text.secondary" gutterBottom>
+                            {stat.label}
+                          </Typography>
+                          <Typography variant="h4" fontWeight="bold" sx={{ color: stat.color }}>
+                            {stat.value}
+                          </Typography>
+                        </>
+                      )}
+                    </CardContent>
+                  </Card>
+                </Grid>
+              ))}
+            </Grid>
+          )}
+
+          {/* Backlink Profile */}
+          {!metricsFailed && (
+            <Card sx={{ mb: 4 }}>
               <CardContent>
+                <Typography variant="h6" fontWeight="bold" gutterBottom>
+                  Backlink Profile
+                </Typography>
                 {metricsLoading ? (
-                  <Skeleton height={60} />
+                  <Skeleton height={100} />
                 ) : (
-                  <>
-                    <Typography variant="body2" color="text.secondary" gutterBottom>
-                      {stat.label}
-                    </Typography>
-                    <Typography variant="h4" fontWeight="bold" sx={{ color: stat.color }}>
-                      {stat.value}
-                    </Typography>
-                  </>
+                  <Grid container spacing={2}>
+                    <Grid item xs={6}>
+                      <Paper sx={{ p: 2, textAlign: 'center', bgcolor: 'grey.50' }}>
+                        <Typography variant="h5" fontWeight="bold" color="primary">
+                          {orDash(metrics?.backlinks, formatNumber)}
+                        </Typography>
+                        <Typography variant="body2" color="text.secondary">
+                          Total Backlinks
+                        </Typography>
+                      </Paper>
+                    </Grid>
+                    <Grid item xs={6}>
+                      <Paper sx={{ p: 2, textAlign: 'center', bgcolor: 'grey.50' }}>
+                        <Typography variant="h5" fontWeight="bold" color="primary">
+                          {orDash(metrics?.referring_domains, formatNumber)}
+                        </Typography>
+                        <Typography variant="body2" color="text.secondary">
+                          Referring Domains
+                        </Typography>
+                      </Paper>
+                    </Grid>
+                  </Grid>
                 )}
               </CardContent>
             </Card>
-          </Grid>
-        ))}
-      </Grid>
+          )}
 
-      {/* Additional Metrics */}
-      <Grid container spacing={3} sx={{ mb: 4 }}>
-        <Grid item xs={12} sm={6}>
+          {/* Keyword Rankings */}
           <Card>
             <CardContent>
-              <Typography variant="h6" fontWeight="bold" gutterBottom>
-                Page Speed Score
+              <Typography variant="h6" fontWeight="bold" sx={{ mb: 2 }}>
+                Keyword Rankings
               </Typography>
-              {metricsLoading ? (
-                <Skeleton height={100} />
+              {keywordsFailed && <LoadError what="keyword rankings" />}
+              {keywordsLoading ? (
+                <Skeleton height={200} />
+              ) : keywordsFailed ? null : keywords.length === 0 ? (
+                <EmptyState icon={SearchIcon} title="No keywords yet" description="The data source returned no keyword rankings for this domain." />
               ) : (
-                <Box sx={{ textAlign: 'center', py: 2 }}>
-                  <Typography variant="h3" fontWeight="bold" color={(metrics?.page_speed_score ?? 0) >= 80 ? 'success.main' : 'warning.main'}>
-                    {metrics?.page_speed_score ?? 0}
-                  </Typography>
-                  <LinearProgress
-                    variant="determinate"
-                    value={metrics?.page_speed_score ?? 0}
-                    sx={{ mt: 2, height: 10, borderRadius: 5 }}
-                    color={(metrics?.page_speed_score ?? 0) >= 80 ? 'success' : 'warning'}
-                  />
+                <Box sx={{ overflowX: 'auto' }}>
+                  <TableContainer>
+                    <Table>
+                      <TableHead>
+                        <TableRow>
+                          <TableCell>Keyword</TableCell>
+                          <TableCell>Position</TableCell>
+                          <TableCell>Volume</TableCell>
+                          <TableCell>Difficulty</TableCell>
+                        </TableRow>
+                      </TableHead>
+                      <TableBody>
+                        {keywords.map((kw, i) => (
+                          <TableRow key={i}>
+                            <TableCell>
+                              <Typography fontWeight="medium">{kw.keyword}</Typography>
+                            </TableCell>
+                            <TableCell>
+                              {kw.position === null ? '–' : (
+                                <Chip
+                                  label={`#${kw.position}`}
+                                  size="small"
+                                  color={kw.position <= 10 ? 'success' : kw.position <= 20 ? 'warning' : 'default'}
+                                />
+                              )}
+                            </TableCell>
+                            <TableCell>{orDash(kw.search_volume, formatNumber)}</TableCell>
+                            <TableCell>
+                              {kw.difficulty === null ? '–' : (
+                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                  <LinearProgress
+                                    variant="determinate"
+                                    value={kw.difficulty}
+                                    sx={{ width: 60, height: 6, borderRadius: 3 }}
+                                    color={kw.difficulty >= 70 ? 'error' : kw.difficulty >= 40 ? 'warning' : 'success'}
+                                  />
+                                  <Typography variant="body2">{kw.difficulty}</Typography>
+                                </Box>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </TableContainer>
                 </Box>
               )}
             </CardContent>
           </Card>
-        </Grid>
-        <Grid item xs={12} sm={6}>
-          <Card>
-            <CardContent>
-              <Typography variant="h6" fontWeight="bold" gutterBottom>
-                Backlink Profile
-              </Typography>
-              {metricsLoading ? (
-                <Skeleton height={100} />
-              ) : (
-                <Grid container spacing={2}>
-                  <Grid item xs={6}>
-                    <Paper sx={{ p: 2, textAlign: 'center', bgcolor: 'grey.50' }}>
-                      <Typography variant="h5" fontWeight="bold" color="primary">
-                        {formatNumber(metrics?.backlinks || 0)}
-                      </Typography>
-                      <Typography variant="body2" color="text.secondary">
-                        Total Backlinks
-                      </Typography>
-                    </Paper>
-                  </Grid>
-                  <Grid item xs={6}>
-                    <Paper sx={{ p: 2, textAlign: 'center', bgcolor: 'grey.50' }}>
-                      <Typography variant="h5" fontWeight="bold" color="primary">
-                        {formatNumber(metrics?.referring_domains || 0)}
-                      </Typography>
-                      <Typography variant="body2" color="text.secondary">
-                        Referring Domains
-                      </Typography>
-                    </Paper>
-                  </Grid>
-                </Grid>
-              )}
-            </CardContent>
-          </Card>
-        </Grid>
-      </Grid>
-
-      {/* Keyword Rankings */}
-      <Card>
-        <CardContent>
-          <Typography variant="h6" fontWeight="bold" sx={{ mb: 2 }}>
-            Keyword Rankings
-          </Typography>
-          {keywordsLoading ? (
-            <Skeleton height={200} />
-          ) : (
-            <Box sx={{ overflowX: 'auto' }}>
-              <TableContainer>
-                <Table>
-                  <TableHead>
-                    <TableRow>
-                      <TableCell>Keyword</TableCell>
-                      <TableCell>Position</TableCell>
-                      <TableCell>Volume</TableCell>
-                      <TableCell>Difficulty</TableCell>
-                      <TableCell>Trend</TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {(keywords || defaultKeywords).map((kw, i) => (
-                      <TableRow key={i}>
-                        <TableCell>
-                          <Typography fontWeight="medium">{kw.keyword}</Typography>
-                        </TableCell>
-                        <TableCell>
-                          <Chip
-                            label={`#${kw.position}`}
-                            size="small"
-                            color={kw.position <= 10 ? 'success' : kw.position <= 20 ? 'warning' : 'default'}
-                          />
-                        </TableCell>
-                        <TableCell>{formatNumber(kw.volume)}</TableCell>
-                        <TableCell>
-                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                            <LinearProgress
-                              variant="determinate"
-                              value={kw.difficulty}
-                              sx={{ width: 60, height: 6, borderRadius: 3 }}
-                              color={kw.difficulty >= 70 ? 'error' : kw.difficulty >= 40 ? 'warning' : 'success'}
-                            />
-                            <Typography variant="body2">{kw.difficulty}</Typography>
-                          </Box>
-                        </TableCell>
-                        <TableCell>{getTrendIcon(kw.trend)}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-            </Box>
-          )}
-        </CardContent>
-      </Card>
+        </>
+      )}
     </Box>
   )
 }

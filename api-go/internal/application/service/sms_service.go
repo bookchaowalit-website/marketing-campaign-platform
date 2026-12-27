@@ -115,15 +115,16 @@ func (s *SMSService) SendCampaign(ctx context.Context, orgID, id string) error {
 	if campaign.Status != "draft" {
 		return errors.New("campaign must be in draft status to send")
 	}
+	if campaign.ListID == nil {
+		return errors.New("campaign must have a list assigned")
+	}
+	if err := requireProvider(s.twilioClient != nil, "SMS", "SMS_PROVIDER"); err != nil {
+		return err
+	}
 
 	// Update campaign status to sending
 	if err := s.campaignRepo.UpdateStatus(orgID, id, "sending"); err != nil {
 		return err
-	}
-
-	// Get subscribers from the list
-	if campaign.ListID == nil {
-		return errors.New("campaign must have a list assigned")
 	}
 
 	subscribers, _, err := s.subscriberRepo.ListByList(orgID, *campaign.ListID, "active", 10000, 0)
@@ -139,7 +140,6 @@ func (s *SMSService) SendCampaign(ctx context.Context, orgID, id string) error {
 
 	// Send SMS to each subscriber
 	sentCount := 0
-	deliveredCount := 0
 	failedCount := 0
 	totalCost := 0.0
 
@@ -176,19 +176,17 @@ func (s *SMSService) SendCampaign(ctx context.Context, orgID, id string) error {
 			if cost > 0 {
 				totalCost += cost
 			}
-
-			// Simulate delivery (in production, handle webhook callbacks)
-			deliveredCount++
 		} else {
-			// Stub mode: simulate sending
+			// SMS_PROVIDER=stub: nothing leaves this machine
 			s.logRepo.UpdateStatus(logEntry.ID, "sent", "stub_"+logEntry.ID, "")
 			sentCount++
-			deliveredCount++
 		}
 	}
 
+	// Twilio accepting a message is not delivery, and no delivery reports are read
+	// yet, so none is counted as delivered.
 	// Update campaign stats (repository computes and persists status itself)
-	if err := s.campaignRepo.UpdateSendStats(orgID, id, sentCount, deliveredCount, failedCount, totalCost); err != nil {
+	if err := s.campaignRepo.UpdateSendStats(orgID, id, sentCount, 0, failedCount, totalCost); err != nil {
 		return err
 	}
 

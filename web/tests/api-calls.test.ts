@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { describe, it } from "node:test";
 import { toCamel, toSnake } from "../src/lib/field-names.ts";
 
@@ -30,6 +30,48 @@ describe("calls to the Go API", () => {
 
   it("the server still has its routes under /api/v1", () => {
     assert.match(router, /Group\("\/api\/v1"\)/);
+  });
+});
+
+// Every .ts and .tsx file under a folder, with its text.
+function sourceFiles(dir: URL): { path: string; text: string }[] {
+  const found: { path: string; text: string }[] = [];
+  for (const name of readdirSync(dir)) {
+    const child = new URL(name, dir);
+    if (statSync(child).isDirectory()) {
+      found.push(...sourceFiles(new URL(`${name}/`, dir)));
+    } else if (/\.tsx?$/.test(name)) {
+      found.push({ path: child.pathname, text: readFileSync(child, "utf8") });
+    }
+  }
+  return found;
+}
+
+describe("no page shows made-up data", () => {
+  const files = [
+    ...sourceFiles(new URL("../src/app/", import.meta.url)),
+    ...sourceFiles(new URL("../src/components/", import.meta.url)),
+  ];
+
+  const offenders = (pattern: RegExp) => files.filter((f) => pattern.test(f.text)).map((f) => f.path);
+
+  it("has no default arrays or objects with rows in them", () => {
+    assert.ok(files.length > 20, "the source folders were found");
+    assert.deepEqual(offenders(/const default\w+(\s*:\s*[^=]+)?\s*=\s*(\[\s*[^\]\s]|\{\s*[^}\s])/), []);
+  });
+
+  it("has no mock or demo data", () => {
+    assert.deepEqual(offenders(/\b(?:const|let|var)\s+(?:mock|demo|sample)\w*/i), []);
+    assert.deepEqual(offenders(/\b(?:mock|demo)[A-Z]\w*\s*[:=]/), []);
+  });
+
+  it("does not hide a failed load behind initialData", () => {
+    assert.deepEqual(offenders(/\binitialData\s*:/), []);
+  });
+
+  it("does not fall back to a default value when a request fails", () => {
+    assert.deepEqual(offenders(/catch\s*(\([^)]*\))?\s*\{\s*return\s+(\{|\[|default)/), []);
+    assert.deepEqual(offenders(/\|\|\s*default[A-Z]\w*/), []);
   });
 });
 

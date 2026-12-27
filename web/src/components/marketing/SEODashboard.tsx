@@ -19,72 +19,32 @@ import {
   InputAdornment,
   LinearProgress,
 } from '@mui/material'
-import { Search, TrendingUp, Link, Speed } from '@mui/icons-material'
+import { Search, TrendingUp, Link } from '@mui/icons-material'
 import { seoApi } from '@/lib/api-client'
-
-interface SEOMetricsData {
-  domain: string
-  organic_traffic?: number
-  organicTraffic?: number
-  keywords?: number
-  avg_position?: number
-  backlinks?: number
-  domain_authority?: number
-  domainAuthority?: number
-  page_speed?: number
-  pageSpeed?: number
-  impressions?: number
-  ctr?: number
-  referring_domains?: number
-}
-
-interface KeywordData {
-  keyword: string
-  position: number
-  volume?: number
-  search_volume?: number
-  difficulty?: number
-  cpc?: number
-  clicks?: number
-  impressions?: number
-  ctr?: number
-  trend?: string
-}
 
 const DOMAIN = 'yoursite.com' // Can be made configurable
 
 export function SEODashboard() {
-  const { data: seoMetrics, isLoading: metricsLoading } = useQuery<SEOMetricsData>({
+  const { data: seoMetrics, isLoading: metricsLoading } = useQuery({
     queryKey: ['seoMetrics', DOMAIN],
-    // The API returns { metrics: {...}, recommendations: [] }, not a flat object.
     queryFn: async () => (await seoApi.getMetrics(DOMAIN)).metrics,
   })
 
-  const { data: keywords, isLoading: keywordsLoading } = useQuery<KeywordData[]>({
+  const { data: keywords, isLoading: keywordsLoading } = useQuery({
     queryKey: ['seoKeywords', DOMAIN],
-    queryFn: () => seoApi.getKeywords(DOMAIN, 50),
+    queryFn: async () => (await seoApi.getKeywords(DOMAIN, 50)).keywords,
   })
 
-  // Normalize metrics data (handle both snake_case and camelCase from different sources)
+  // null: the connected source does not know the figure
   const metrics = seoMetrics ? {
-    domain: seoMetrics.domain || DOMAIN,
-    organicTraffic: seoMetrics.organic_traffic || seoMetrics.organicTraffic || 0,
-    keywords: seoMetrics.keywords || 0,
-    avgPosition: seoMetrics.avg_position || 0,
-    backlinks: seoMetrics.backlinks || 0,
-    domainAuthority: seoMetrics.domain_authority || seoMetrics.domainAuthority || 0,
-    pageSpeed: seoMetrics.page_speed || seoMetrics.pageSpeed || 0,
+    organicTraffic: seoMetrics.organic_traffic,
+    keywords: seoMetrics.keywords,
+    avgPosition: seoMetrics.avg_position,
+    backlinks: seoMetrics.backlinks,
+    domainAuthority: seoMetrics.domain_authority,
   } : null
 
-  const keywordsList = Array.isArray(keywords)
-    ? keywords.map(k => ({
-      keyword: k.keyword,
-      position: k.position || 0,
-      volume: k.search_volume || k.volume || 0,
-      difficulty: k.difficulty || 0,
-      trend: k.trend || 'stable',
-    }))
-    : []
+  const keywordsList = keywords ?? []
 
   const getDifficultyColor = (difficulty: number) => {
     if (difficulty >= 70) return 'error'
@@ -139,7 +99,7 @@ export function SEODashboard() {
                 Organic Traffic
               </Typography>
               <Typography variant="h4" fontWeight="bold">
-                {metrics.organicTraffic.toLocaleString()}
+                {metrics.organicTraffic?.toLocaleString() ?? '–'}
               </Typography>
             </CardContent>
           </Card>
@@ -152,7 +112,7 @@ export function SEODashboard() {
                 Keywords Tracked
               </Typography>
               <Typography variant="h4" fontWeight="bold">
-                {metrics.keywords.toLocaleString()}
+                {metrics.keywords?.toLocaleString() ?? '–'}
               </Typography>
             </CardContent>
           </Card>
@@ -165,7 +125,7 @@ export function SEODashboard() {
                 Avg. Position
               </Typography>
               <Typography variant="h4" fontWeight="bold">
-                {metrics.avgPosition.toFixed(1)}
+                {metrics.avgPosition?.toFixed(1) ?? '–'}
               </Typography>
             </CardContent>
           </Card>
@@ -178,7 +138,7 @@ export function SEODashboard() {
                 Domain Authority
               </Typography>
               <Typography variant="h4" fontWeight="bold">
-                {metrics.domainAuthority}
+                {metrics.domainAuthority ?? '–'}
               </Typography>
             </CardContent>
           </Card>
@@ -213,12 +173,12 @@ export function SEODashboard() {
                         </TableCell>
                         <TableCell>
                           <Chip
-                            label={item.position}
+                            label={item.position ?? '–'}
                             size="small"
-                            color={getPositionColor(item.position)}
+                            color={item.position ? getPositionColor(item.position) : 'default'}
                           />
                         </TableCell>
-                        <TableCell>{item.volume.toLocaleString()}</TableCell>
+                        <TableCell>{item.search_volume?.toLocaleString() ?? '–'}</TableCell>
                         <TableCell>
                           <Chip
                             label={item.difficulty || '-'}
@@ -253,41 +213,17 @@ export function SEODashboard() {
 
               <Box sx={{ mt: 3 }}>
                 <Box sx={{ display: 'flex', alignItems: 'center', mb: 3 }}>
-                  <Speed sx={{ mr: 2, color: 'primary.main' }} />
-                  <Box sx={{ flexGrow: 1 }}>
-                    <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
-                      <Typography variant="body2">Page Speed</Typography>
-                      <Typography variant="body2" fontWeight="bold">
-                        {metrics.pageSpeed}/100
-                      </Typography>
-                    </Box>
-                    <LinearProgress
-                      variant="determinate"
-                      value={metrics.pageSpeed}
-                      sx={{ height: 8, borderRadius: 4 }}
-                      color={
-                        metrics.pageSpeed >= 90
-                          ? 'success'
-                          : metrics.pageSpeed >= 70
-                            ? 'warning'
-                            : 'error'
-                      }
-                    />
-                  </Box>
-                </Box>
-
-                <Box sx={{ display: 'flex', alignItems: 'center', mb: 3 }}>
                   <Link sx={{ mr: 2, color: 'secondary.main' }} />
                   <Box sx={{ flexGrow: 1 }}>
                     <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
                       <Typography variant="body2">Backlinks</Typography>
                       <Typography variant="body2" fontWeight="bold">
-                        {metrics.backlinks.toLocaleString()}
+                        {metrics.backlinks?.toLocaleString() ?? '–'}
                       </Typography>
                     </Box>
                     <LinearProgress
                       variant="determinate"
-                      value={Math.min(metrics.backlinks / 10000 * 100, 100)}
+                      value={Math.min((metrics.backlinks ?? 0) / 10000 * 100, 100)}
                       sx={{ height: 8, borderRadius: 4 }}
                       color="secondary"
                     />
@@ -300,22 +236,18 @@ export function SEODashboard() {
                     <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
                       <Typography variant="body2">Domain Authority</Typography>
                       <Typography variant="body2" fontWeight="bold">
-                        {metrics.domainAuthority}/100
+                        {metrics.domainAuthority ?? '–'}/100
                       </Typography>
                     </Box>
                     <LinearProgress
                       variant="determinate"
-                      value={metrics.domainAuthority}
+                      value={metrics.domainAuthority ?? 0}
                       sx={{ height: 8, borderRadius: 4 }}
                       color="success"
                     />
                   </Box>
                 </Box>
               </Box>
-
-              <Button fullWidth variant="outlined" sx={{ mt: 3 }}>
-                Run SEO Audit
-              </Button>
             </CardContent>
           </Card>
         </Grid>

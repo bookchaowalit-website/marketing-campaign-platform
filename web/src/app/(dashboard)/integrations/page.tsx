@@ -25,6 +25,7 @@ import { ExternalAccount, Platform, ConnectPlatformRequest } from '@/types/exter
 import { TabPanel } from '@/components/TabPanel'
 import { EmptyState } from '@/components/EmptyState'
 import { formatCurrency, formatNumber } from '@/lib/utils'
+import { LoadError } from '@/components/LoadError'
 
 const platformIcons: Record<Platform, typeof StorefrontIcon> = {
   shopee: StorefrontIcon,
@@ -61,27 +62,15 @@ export default function IntegrationsPage() {
   const [generatedLink, setGeneratedLink] = useState('')
 
   // Get connected accounts
-  const { data: accountsData, isLoading: accountsLoading } = useQuery({
+  const { data: accountsData, isLoading: accountsLoading, isError: accountsFailed } = useQuery({
     queryKey: ['externalAccounts'],
-    queryFn: async () => {
-      try {
-        return await externalAffiliateApi.getAccounts()
-      } catch {
-        return { accounts: [], total: 0 }
-      }
-    },
+    queryFn: () => externalAffiliateApi.getAccounts(),
   })
 
   // Get unified dashboard
-  const { data: dashboard, isLoading: dashboardLoading } = useQuery({
+  const { data: dashboard, isLoading: dashboardLoading, isError: dashboardFailed } = useQuery({
     queryKey: ['externalDashboard'],
-    queryFn: async () => {
-      try {
-        return await externalAffiliateApi.getDashboard()
-      } catch {
-        return null
-      }
-    },
+    queryFn: () => externalAffiliateApi.getDashboard(),
   })
 
   // Connect platform mutation
@@ -221,6 +210,7 @@ export default function IntegrationsPage() {
 
   return (
     <Box>
+      {(accountsFailed || dashboardFailed) && <LoadError what="the integrations" />}
       {/* Header */}
       <Box sx={{ mb: 4, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <Box>

@@ -39,6 +39,7 @@ func newIsolationAPI(t *testing.T) *isolationAPI {
 	api := &isolationAPI{signingKey: uuid.NewString(), columns: map[string][]column{}}
 	t.Setenv("JWT_SECRET", api.signingKey)
 	t.Setenv("EMAIL_PROVIDER", "stub")
+	t.Setenv("SMS_PROVIDER", "stub")
 	// The social publishing routes exist only when these are set. Random values
 	// are enough: no test calls Facebook.
 	t.Setenv("FACEBOOK_APP_ID", uuid.NewString())

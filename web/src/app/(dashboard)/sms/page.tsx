@@ -16,25 +16,8 @@ import { smsApi } from '@/lib/api-client'
 import { useToast } from '@/hooks/useToast'
 import { TabPanel } from '@/components/TabPanel'
 import { EmptyState } from '@/components/EmptyState'
+import { LoadError } from '@/components/LoadError'
 import { formatCurrency } from '@/lib/utils'
-
-const defaultLists = [
-  { id: '1', name: 'VIP Customers', subscriber_count: 250, status: 'active' },
-  { id: '2', name: 'Newsletter Subscribers', subscriber_count: 1200, status: 'active' },
-  { id: '3', name: 'Promotional', subscriber_count: 800, status: 'active' },
-]
-
-const defaultSubscribers = [
-  { id: '1', phone: '+66812345678', first_name: 'Somchai', last_name: 'Jaidee', status: 'active', subscribed_at: '2024-03-15' },
-  { id: '2', phone: '+66898765432', first_name: 'Suda', last_name: 'Rakdee', status: 'active', subscribed_at: '2024-03-10' },
-  { id: '3', phone: '+66811223344', first_name: 'Prasert', last_name: 'Manket', status: 'unsubscribed', subscribed_at: '2024-02-20' },
-]
-
-const defaultCampaigns = [
-  { id: '1', name: 'Flash Sale March', list_name: 'VIP Customers', message: 'Hi {{first_name}}! Flash sale 50% off today only!', status: 'sent', sent: 250, delivered: 245, failed: 5, cost: 12.50 },
-  { id: '2', name: 'Welcome Message', list_name: 'Newsletter Subscribers', message: 'Welcome {{first_name}}! Thanks for subscribing.', status: 'sent', sent: 1200, delivered: 1180, failed: 20, cost: 60.00 },
-  { id: '3', name: 'Promo April', list_name: 'Promotional', message: 'Special offer for you, {{first_name}}!', status: 'draft', sent: 0, delivered: 0, failed: 0, cost: 0 },
-]
 
 export default function SMSPage() {
   const queryClient = useQueryClient()
@@ -54,30 +37,33 @@ export default function SMSPage() {
   const [subscriberForm, setSubscriberForm] = useState({ phone: '', first_name: '', last_name: '', list_id: '' })
   const [campaignForm, setCampaignForm] = useState({ name: '', list_id: '', message: '' })
 
-  const { data: listsData, isLoading: listsLoading } = useQuery({
+  const { data: listsData, isLoading: listsLoading, isError: listsFailed } = useQuery({
     queryKey: ['sms-lists'],
-    queryFn: async () => {
-      try { return await smsApi.getLists() } catch { return { lists: defaultLists } }
-    },
+    queryFn: () => smsApi.getLists(),
   })
 
-  const { data: subscribersData, isLoading: subscribersLoading } = useQuery({
+  const { data: subscribersData, isLoading: subscribersLoading, isError: subscribersFailed } = useQuery({
     queryKey: ['sms-subscribers'],
-    queryFn: async () => {
-      try { return await smsApi.getSubscribers() } catch { return { subscribers: defaultSubscribers } }
-    },
+    queryFn: () => smsApi.getSubscribers(),
   })
 
-  const { data: campaignsData, isLoading: campaignsLoading } = useQuery({
+  const { data: campaignsData, isLoading: campaignsLoading, isError: campaignsFailed } = useQuery({
     queryKey: ['sms-campaigns'],
-    queryFn: async () => {
-      try { return await smsApi.getCampaigns() } catch { return { campaigns: defaultCampaigns } }
-    },
+    queryFn: () => smsApi.getCampaigns(),
   })
 
-  const lists = listsData?.lists || defaultLists
-  const subscribers = subscribersData?.subscribers || defaultSubscribers
-  const campaigns = campaignsData?.campaigns || defaultCampaigns
+  const lists: any[] = listsData?.lists ?? []
+  const subscribers: any[] = subscribersData?.subscribers ?? []
+  // The server names the sent, delivered and failed counts *_count and sends
+  // the message as message_template and the list as list_id.
+  const campaigns: any[] = (campaignsData?.campaigns ?? []).map((c: any) => ({
+    ...c,
+    message: c.message_template,
+    list_name: lists.find((l) => l.id === c.list_id)?.name,
+    sent: c.sent_count,
+    delivered: c.delivered_count,
+    failed: c.failed_count,
+  }))
 
   const createListMutation = useMutation({
     mutationFn: async (data: typeof listForm) => smsApi.createList(data),
@@ -91,7 +77,7 @@ export default function SMSPage() {
   })
 
   const addSubscriberMutation = useMutation({
-    mutationFn: async (data: typeof subscriberForm) => smsApi.addSubscriber(data),
+    mutationFn: async (data: typeof subscriberForm) => smsApi.addSubscriber({ ...data, list_id: data.list_id || undefined }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['sms-subscribers'] })
       queryClient.invalidateQueries({ queryKey: ['sms-lists'] })
@@ -103,7 +89,8 @@ export default function SMSPage() {
   })
 
   const createCampaignMutation = useMutation({
-    mutationFn: async (data: typeof campaignForm) => smsApi.createCampaign(data),
+    mutationFn: async (data: typeof campaignForm) =>
+      smsApi.createCampaign({ name: data.name, list_id: data.list_id || undefined, message_template: data.message }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['sms-campaigns'] })
       setOpenCampaignDialog(false)
@@ -189,7 +176,8 @@ export default function SMSPage() {
                 New List
               </Button>
             </Box>
-            {listsLoading ? <Skeleton height={200} /> : (
+            {listsFailed && <LoadError what="SMS lists" />}
+            {listsLoading ? <Skeleton height={200} /> : listsFailed ? null : (
               <Box sx={{ overflowX: 'auto' }}>
                 <TableContainer>
                   <Table>
@@ -244,7 +232,8 @@ export default function SMSPage() {
                 Add Subscriber
               </Button>
             </Box>
-            {subscribersLoading ? <Skeleton height={200} /> : (
+            {subscribersFailed && <LoadError what="subscribers" />}
+            {subscribersLoading ? <Skeleton height={200} /> : subscribersFailed ? null : (
               <Box sx={{ overflowX: 'auto' }}>
                 <TableContainer>
                   <Table>
@@ -303,7 +292,8 @@ export default function SMSPage() {
                 New Campaign
               </Button>
             </Box>
-            {campaignsLoading ? <Skeleton height={300} /> : (
+            {campaignsFailed && <LoadError what="SMS campaigns" />}
+            {campaignsLoading ? <Skeleton height={300} /> : campaignsFailed ? null : (
               <Box sx={{ overflowX: 'auto' }}>
                 <TableContainer>
                   <Table>
@@ -396,7 +386,7 @@ export default function SMSPage() {
         <DialogActions>
           <Button onClick={() => setOpenListDialog(false)}>Cancel</Button>
           <Button variant="contained" onClick={() => createListMutation.mutate(listForm)}
-            disabled={createListMutation.isPending}>
+            disabled={createListMutation.isPending || !listForm.name.trim()}>
             {createListMutation.isPending ? 'Creating...' : 'Create List'}
           </Button>
         </DialogActions>

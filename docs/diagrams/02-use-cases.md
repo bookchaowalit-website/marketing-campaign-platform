@@ -33,9 +33,9 @@ flowchart LR
     UC18(["Social posts, landing pages, automation, influencers, reporting"])
     UC19(["Social publish via OAuth, only if FACEBOOK_APP_ID set"])
     UC20(["Join affiliate program, links, commissions"])
-    UC21(["SEO metrics, keywords, audit, backlinks"])
+    UC21(["SEO metrics and keywords, if a source is connected"])
     UC22(["Competitors CRUD and analysis"])
-    UC23(["Analytics summary, channels, funnel, predict"])
+    UC23(["Analytics summary, channels, funnel"])
     UC24(["Logout, resend verification"])
   end
 

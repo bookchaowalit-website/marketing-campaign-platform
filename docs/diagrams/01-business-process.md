@@ -25,14 +25,14 @@ flowchart TD
   U3 -->|"reject"| U5["approval_status rejected + reason"]
   F --> X{"Execute on a channel, admin role only"}
   X -->|"email"| X1["POST /email/campaigns/:id/send: loop over active subscribers, SendEmail per recipient"]
-  X -->|"sms"| X2["POST /sms/campaigns/:id/send: Twilio if configured, otherwise stub"]
+  X -->|"sms"| X2["POST /sms/campaigns/:id/send: Twilio if configured, otherwise refused, nothing marked as sent"]
   X -->|"ppc"| X3["Create or sync ad campaigns in ad_campaigns"]
   X1 --> T["Public pixel and click tracking: /email/track/open, /email/track/click"]
   F --> R["Research: SEO, competitors, analytics from api-python"]
   R --> R2{"SEO source configured?"}
-  R2 -->|"no"| R3["SEOAnalyzer mock metrics"]
+  R2 -->|"no"| R3["503, the page says no source is connected"]
   R2 -->|"yes"| R4["GSC, Ahrefs or SEMrush APIs"]
-  F --> Y["Measure: analytics summary, channels, funnel: random numbers from AnalyticsService"]
+  F --> Y["Measure: analytics summary, channels, funnel: totals of the campaigns in PostgreSQL"]
 ```
 
 Sources: `api-go/internal/delivery/http/router.go`, `api-go/internal/delivery/http/auth_handler.go`, `api-go/internal/application/service/auth_service.go`, `api-go/internal/delivery/http/campaign_handler.go` , `api-go/internal/delivery/http/organization.go`, `api-go/internal/delivery/http/unified_campaign_handler.go`, `api-go/internal/infrastructure/repository/unified_campaign_repository.go`, `api-go/internal/application/service/email_campaign_service.go`, `api-go/internal/application/service/sms_service.go`, `api-go/internal/application/service/email_factory.go`, `api-python/app/api/seo.py`, `api-python/app/services/seo_data_sources.py`, `api-python/app/services/analytics_service.py`, `PRODUCT.md`
@@ -42,7 +42,7 @@ Sources: `api-go/internal/delivery/http/router.go`, `api-go/internal/delivery/ht
 - ทุก handler ใช้ org ของผู้เรียกจาก `organizationID(c)` ซึ่ง `AuthMiddleware` หาจาก `organization_members` ทุก request (ไม่รับจาก client); ไม่มี org = 403, id ของ org อื่น = 404
 - Approve/reject unified campaign ไม่มี role check: user ที่ login แล้วทุกคนเรียกได้ (`router.go` group `unified` ไม่มี `AdminOnlyMiddleware`)
 - Approval workflow แยก (`/approval/requests/:id/respond`) ตัดสินผลตาม `approval_order` `any` / `sequential` / `parallel` (`approval_service.go`) แต่ไม่ผูกกับ `unified-campaigns/:id/submit` (สอง flow ไม่เรียกกัน)
-- ตัวเลข analytics ทั้งหมดใน `analytics_service.py` มาจาก `random` ไม่ได้อ่าน DB
+- ตัวเลข analytics และ dashboard รวมจากตารางแคมเปญของ org เท่านั้น ไม่มีค่าประมาณ; รายได้มีเฉพาะที่บันทึกใน `unified_campaignes.revenue` (`revenue_recorded: false` = ไม่ทราบ ไม่ใช่ศูนย์)
 
 ## To-Be
 

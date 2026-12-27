@@ -104,6 +104,10 @@ func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, orgID, cam
 	if campaign.Status != "draft" && campaign.Status != "scheduled" {
 		return errors.New("campaign must be in draft or scheduled status to send")
 	}
+	_, stub := s.emailService.(*StubEmailService)
+	if err := requireProvider(s.emailService != nil && !stub, "email", "EMAIL_PROVIDER"); err != nil {
+		return err
+	}
 
 	// Get linked lists for this campaign
 	rows, err := s.db.QueryContext(ctx, `

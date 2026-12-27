@@ -15,11 +15,12 @@ import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline'
 import AccountBalanceIcon from '@mui/icons-material/AccountBalance'
 import ReceiptLongIcon from '@mui/icons-material/ReceiptLong'
 import NotificationsIcon from '@mui/icons-material/Notifications'
-import { budgetApi } from '@/lib/api-client'
+import { budgetApi, unifiedCampaignApi } from '@/lib/api-client'
 import { useToast } from '@/hooks/useToast'
 import { ConfirmDialog, useConfirmDialog } from '@/components/ConfirmDialog'
 import { EmptyState } from '@/components/EmptyState'
 import { formatCurrency, formatDate } from '@/lib/utils'
+import { CHANNELS, channelLabel } from '@/lib/channels'
 
 interface TabPanelProps {
   children?: React.ReactNode
@@ -36,10 +37,6 @@ function TabPanel(props: TabPanelProps) {
   )
 }
 
-const defaultPeriods: any[] = []
-const defaultTransactions: any[] = []
-const defaultAlerts: any[] = []
-
 export default function BudgetPage() {
   const queryClient = useQueryClient()
   const toast = useToast()
@@ -55,48 +52,48 @@ export default function BudgetPage() {
 
   const [periodForm, setPeriodForm] = useState({
     name: '',
+    period_type: 'monthly',
     start_date: new Date().toISOString().split('T')[0],
     end_date: '',
     total_budget: 0,
   })
 
   const [transactionForm, setTransactionForm] = useState({
-    period_id: '',
+    channel: '',
     campaign_id: '',
     amount: 0,
-    type: 'spend',
     description: '',
-    date: new Date().toISOString().split('T')[0],
   })
 
   const [allocationForm, setAllocationForm] = useState({
-    campaign_id: '',
-    campaign_name: '',
-    amount: 0,
     channel: '',
+    allocated_amount: 0,
   })
 
   const { data: periodsData, isLoading: periodsLoading, error: periodsError, refetch: refetchPeriods } = useQuery<{ periods: any[] }>({
     queryKey: ['budget-periods'],
     queryFn: () => budgetApi.getPeriods(),
-    initialData: { periods: defaultPeriods },
   })
 
   const { data: transactionsData, isLoading: transactionsLoading, error: transactionsError, refetch: refetchTransactions } = useQuery<{ transactions: any[] }>({
     queryKey: ['budget-transactions'],
     queryFn: () => budgetApi.getTransactions(),
-    initialData: { transactions: defaultTransactions },
   })
 
   const { data: alertsData, isLoading: alertsLoading, error: alertsError, refetch: refetchAlerts } = useQuery<{ alerts: any[] }>({
     queryKey: ['budget-alerts'],
     queryFn: () => budgetApi.getAlerts(),
-    initialData: { alerts: defaultAlerts },
   })
 
-  const periods = periodsData?.periods || defaultPeriods
-  const transactions = transactionsData?.transactions || defaultTransactions
-  const alerts = alertsData?.alerts || defaultAlerts
+  const periods = periodsData?.periods ?? []
+  const transactions = transactionsData?.transactions ?? []
+  const alerts = alertsData?.alerts ?? []
+
+  const { data: campaignsData } = useQuery({
+    queryKey: ['unified-campaigns', 'all'],
+    queryFn: () => unifiedCampaignApi.getAll(),
+  })
+  const campaignOptions: any[] = campaignsData?.campaigns ?? []
 
   const createPeriodMutation = useMutation({
     mutationFn: async (data: typeof periodForm) => {
@@ -105,7 +102,7 @@ export default function BudgetPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['budget-periods'] })
       setOpenPeriodDialog(false)
-      setPeriodForm({ name: '', start_date: new Date().toISOString().split('T')[0], end_date: '', total_budget: 0 })
+      setPeriodForm({ name: '', period_type: 'monthly', start_date: new Date().toISOString().split('T')[0], end_date: '', total_budget: 0 })
       toast.success('Budget period created successfully')
     },
     onError: () => {
@@ -115,12 +112,16 @@ export default function BudgetPage() {
 
   const createAllocationMutation = useMutation({
     mutationFn: async ({ periodId, data }: { periodId: string; data: typeof allocationForm }) => {
-      await budgetApi.createAllocation(periodId, { ...data, amount: Number(data.amount) })
+      await budgetApi.createAllocation(periodId, {
+        channel: data.channel,
+        channel_category: CHANNELS.find((ch) => ch.value === data.channel)?.category ?? 'hybrid',
+        allocated_amount: Number(data.allocated_amount),
+      })
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['budget-periods'] })
       setOpenAllocationDialog(false)
-      setAllocationForm({ campaign_id: '', campaign_name: '', amount: 0, channel: '' })
+      setAllocationForm({ channel: '', allocated_amount: 0 })
       toast.success('Allocation created successfully')
     },
     onError: () => {
@@ -130,27 +131,24 @@ export default function BudgetPage() {
 
   const recordTransactionMutation = useMutation({
     mutationFn: async (data: typeof transactionForm) => {
-      await budgetApi.recordTransaction({ ...data, amount: Number(data.amount) })
+      await budgetApi.recordTransaction({
+        channel: data.channel,
+        campaign_id: data.campaign_id || undefined,
+        amount: Number(data.amount),
+        description: data.description,
+      })
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['budget-transactions'] })
+      queryClient.invalidateQueries({ queryKey: ['budget-periods'] })
       setOpenTransactionDialog(false)
-      setTransactionForm({ period_id: '', campaign_id: '', amount: 0, type: 'spend', description: '', date: new Date().toISOString().split('T')[0] })
+      setTransactionForm({ channel: '', campaign_id: '', amount: 0, description: '' })
       toast.success('Transaction recorded successfully')
     },
     onError: () => {
       toast.error('Failed to record transaction')
     },
   })
-
-  const getSeverityColor = (severity: string): 'error' | 'warning' | 'info' | 'success' => {
-    switch (severity) {
-      case 'critical': return 'error'
-      case 'warning': return 'warning'
-      case 'info': return 'info'
-      default: return 'info'
-    }
-  }
 
   // Validation for Create Budget Period
   const isPeriodFormValid =
@@ -162,9 +160,13 @@ export default function BudgetPage() {
 
   // Validation for Add Allocation
   const isAllocationFormValid =
-    allocationForm.campaign_id.trim() !== '' &&
-    allocationForm.campaign_name.trim() !== '' &&
-    allocationForm.amount > 0
+    allocationForm.channel !== '' &&
+    allocationForm.allocated_amount > 0
+
+  // Validation for Record Transaction
+  const isTransactionFormValid = transactionForm.channel !== '' && transactionForm.amount > 0
+
+  const periodName = (id?: string) => periods.find((p: any) => p.id === id)?.name
 
   return (
     <Box>
@@ -220,6 +222,7 @@ export default function BudgetPage() {
                         <TableCell>End Date</TableCell>
                         <TableCell>Total Budget</TableCell>
                         <TableCell>Allocated</TableCell>
+                        <TableCell>Spent</TableCell>
                         <TableCell>Remaining</TableCell>
                         <TableCell>Status</TableCell>
                       </TableRow>
@@ -227,7 +230,7 @@ export default function BudgetPage() {
                     <TableBody>
                       {periods.length === 0 ? (
                         <TableRow>
-                          <TableCell colSpan={7} align="center">
+                          <TableCell colSpan={8} align="center">
                             <EmptyState icon={AccountBalanceIcon} title="No budget periods yet" description="Create a budget period to start planning your marketing spend." actionLabel="New Budget Period" onAction={() => setOpenPeriodDialog(true)} />
                           </TableCell>
                         </TableRow>
@@ -244,8 +247,9 @@ export default function BudgetPage() {
                             <TableCell>{formatDate(period.start_date)}</TableCell>
                             <TableCell>{period.end_date ? formatDate(period.end_date) : 'Ongoing'}</TableCell>
                             <TableCell>{formatCurrency(period.total_budget || 0)}</TableCell>
-                            <TableCell>{formatCurrency(period.allocated || 0)}</TableCell>
-                            <TableCell>{formatCurrency((period.total_budget || 0) - (period.allocated || 0))}</TableCell>
+                            <TableCell>{formatCurrency(period.total_allocated || 0)}</TableCell>
+                            <TableCell>{formatCurrency(period.total_spent || 0)}</TableCell>
+                            <TableCell>{formatCurrency((period.total_budget || 0) - (period.total_allocated || 0))}</TableCell>
                             <TableCell>
                               <Chip label={period.status || 'active'} size="small"
                                 color={period.status === 'active' ? 'success' : period.status === 'closed' ? 'default' : 'warning'}
@@ -288,9 +292,8 @@ export default function BudgetPage() {
                     <TableHead>
                       <TableRow>
                         <TableCell>Date</TableCell>
+                        <TableCell>Channel</TableCell>
                         <TableCell>Campaign</TableCell>
-                        <TableCell>Period</TableCell>
-                        <TableCell>Type</TableCell>
                         <TableCell>Amount</TableCell>
                         <TableCell>Description</TableCell>
                       </TableRow>
@@ -298,24 +301,19 @@ export default function BudgetPage() {
                     <TableBody>
                       {transactions.length === 0 ? (
                         <TableRow>
-                          <TableCell colSpan={6} align="center">
+                          <TableCell colSpan={5} align="center">
                             <EmptyState icon={ReceiptLongIcon} title="No transactions recorded yet" description="Record your first spend or refund to track budget usage." actionLabel="Record Spend" onAction={() => setOpenTransactionDialog(true)} />
                           </TableCell>
                         </TableRow>
                       ) : (
                         transactions.slice(txnPage * txnPageSize, (txnPage + 1) * txnPageSize).map((tx: any) => (
                           <TableRow key={tx.id} hover>
-                            <TableCell>{tx.date ? formatDate(tx.date) : formatDate(tx.created_at)}</TableCell>
-                            <TableCell>{tx.campaign_name || tx.campaign_id || '-'}</TableCell>
-                            <TableCell>{tx.period_name || tx.period_id || '-'}</TableCell>
+                            <TableCell>{formatDate(tx.transaction_date)}</TableCell>
+                            <TableCell>{channelLabel(tx.channel)}</TableCell>
+                            <TableCell>{campaignOptions.find((c: any) => c.id === tx.campaign_id)?.name ?? '-'}</TableCell>
                             <TableCell>
-                              <Chip label={tx.type || 'spend'} size="small"
-                                color={tx.type === 'refund' ? 'success' : 'warning'}
-                              />
-                            </TableCell>
-                            <TableCell>
-                              <Typography fontWeight="medium" color={tx.type === 'refund' ? 'success.main' : 'error.main'}>
-                                {tx.type === 'refund' ? '+' : '-'}{formatCurrency(tx.amount || 0)}
+                              <Typography fontWeight="medium" color="error.main">
+                                {formatCurrency(tx.amount || 0)}
                               </Typography>
                             </TableCell>
                             <TableCell>{tx.description || '-'}</TableCell>
@@ -358,11 +356,12 @@ export default function BudgetPage() {
                 <EmptyState icon={NotificationsIcon} title="No budget alerts triggered" description="Alerts will appear here when budget thresholds are exceeded." />
               ) : (
                 alerts.map((alert: any) => (
-                  <Alert key={alert.id} severity={getSeverityColor(alert.severity || 'info')} sx={{ p: 2 }}>
-                    <AlertTitle>{alert.title || 'Budget Alert'}</AlertTitle>
-                    {alert.message}
-                    {alert.period_name && <Typography variant="caption" sx={{ display: 'block', mt: 1 }}>Period: {alert.period_name}</Typography>}
-                    {alert.created_at && <Typography variant="caption">{new Date(alert.created_at).toLocaleString()}</Typography>}
+                  <Alert key={alert.id} severity={alert.triggered ? 'warning' : 'info'} sx={{ p: 2 }}>
+                    <AlertTitle>{String(alert.alert_type).replace(/_/g, ' ')}</AlertTitle>
+                    {alert.threshold_percent != null && <>Threshold: {alert.threshold_percent}% of the budget. </>}
+                    {alert.triggered ? 'Triggered' : 'Not triggered yet'}
+                    {periodName(alert.period_id) && <Typography variant="caption" sx={{ display: 'block', mt: 1 }}>Period: {periodName(alert.period_id)}</Typography>}
+                    {alert.triggered_at && <Typography variant="caption">{new Date(alert.triggered_at).toLocaleString()}</Typography>}
                   </Alert>
                 ))
               )}
@@ -384,6 +383,13 @@ export default function BudgetPage() {
               required
               placeholder="e.g., Q2 2025"
             />
+            <TextField label="Period Type" fullWidth select value={periodForm.period_type}
+              onChange={(e) => setPeriodForm({ ...periodForm, period_type: e.target.value })}>
+              <MenuItem value="monthly">Monthly</MenuItem>
+              <MenuItem value="quarterly">Quarterly</MenuItem>
+              <MenuItem value="annual">Annual</MenuItem>
+              <MenuItem value="custom">Custom</MenuItem>
+            </TextField>
             <Grid container spacing={2}>
               <Grid item xs={6}>
                 <TextField label="Start Date" fullWidth type="date" value={periodForm.start_date}
@@ -414,14 +420,14 @@ export default function BudgetPage() {
         <DialogTitle>Add Allocation {selectedPeriod ? `for ${selectedPeriod.name}` : ''}</DialogTitle>
         <DialogContent>
           <Box sx={{ pt: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <TextField label="Campaign ID" fullWidth value={allocationForm.campaign_id}
-              onChange={(e) => setAllocationForm({ ...allocationForm, campaign_id: e.target.value })} required />
-            <TextField label="Campaign Name" fullWidth value={allocationForm.campaign_name}
-              onChange={(e) => setAllocationForm({ ...allocationForm, campaign_name: e.target.value })} required />
-            <TextField label="Amount" fullWidth type="number" value={allocationForm.amount}
-              onChange={(e) => setAllocationForm({ ...allocationForm, amount: Number(e.target.value) })} required />
-            <TextField label="Channel" fullWidth value={allocationForm.channel}
-              onChange={(e) => setAllocationForm({ ...allocationForm, channel: e.target.value })} />
+            <TextField label="Channel" fullWidth select value={allocationForm.channel} required
+              onChange={(e) => setAllocationForm({ ...allocationForm, channel: e.target.value })}>
+              {CHANNELS.map((ch) => (
+                <MenuItem key={ch.value} value={ch.value}>{ch.label}</MenuItem>
+              ))}
+            </TextField>
+            <TextField label="Amount" fullWidth type="number" value={allocationForm.allocated_amount}
+              onChange={(e) => setAllocationForm({ ...allocationForm, allocated_amount: Number(e.target.value) })} required />
           </Box>
         </DialogContent>
         <DialogActions>
@@ -436,42 +442,32 @@ export default function BudgetPage() {
 
       {/* Record Transaction Dialog */}
       <Dialog open={openTransactionDialog} onClose={() => setOpenTransactionDialog(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>Record Transaction</DialogTitle>
+        <DialogTitle>Record Spend</DialogTitle>
         <DialogContent>
           <Box sx={{ pt: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <FormControl fullWidth>
-              <InputLabel>Period</InputLabel>
-              <Select value={transactionForm.period_id} label="Period"
-                onChange={(e) => setTransactionForm({ ...transactionForm, period_id: e.target.value })}>
-                {periods.map((p: any) => (
-                  <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-            <TextField label="Campaign ID" fullWidth value={transactionForm.campaign_id}
-              onChange={(e) => setTransactionForm({ ...transactionForm, campaign_id: e.target.value })} />
+            <TextField label="Channel" fullWidth select value={transactionForm.channel} required
+              onChange={(e) => setTransactionForm({ ...transactionForm, channel: e.target.value })}>
+              {CHANNELS.map((ch) => (
+                <MenuItem key={ch.value} value={ch.value}>{ch.label}</MenuItem>
+              ))}
+            </TextField>
+            <TextField label="Campaign" fullWidth select value={transactionForm.campaign_id}
+              onChange={(e) => setTransactionForm({ ...transactionForm, campaign_id: e.target.value })}>
+              <MenuItem value="">None</MenuItem>
+              {campaignOptions.map((c: any) => (
+                <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>
+              ))}
+            </TextField>
             <TextField label="Amount" fullWidth type="number" value={transactionForm.amount}
               onChange={(e) => setTransactionForm({ ...transactionForm, amount: Number(e.target.value) })} required />
-            <FormControl fullWidth>
-              <InputLabel>Type</InputLabel>
-              <Select value={transactionForm.type} label="Type"
-                onChange={(e) => setTransactionForm({ ...transactionForm, type: e.target.value })}>
-                <MenuItem value="spend">Spend</MenuItem>
-                <MenuItem value="refund">Refund</MenuItem>
-                <MenuItem value="adjustment">Adjustment</MenuItem>
-              </Select>
-            </FormControl>
             <TextField label="Description" fullWidth value={transactionForm.description}
               onChange={(e) => setTransactionForm({ ...transactionForm, description: e.target.value })} multiline rows={2} />
-            <TextField label="Date" fullWidth type="date" value={transactionForm.date}
-              onChange={(e) => setTransactionForm({ ...transactionForm, date: e.target.value })}
-              InputLabelProps={{ shrink: true }} required />
           </Box>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpenTransactionDialog(false)}>Cancel</Button>
           <Button variant="contained" onClick={() => recordTransactionMutation.mutate(transactionForm)}
-            disabled={recordTransactionMutation.isPending}>
+            disabled={!isTransactionFormValid || recordTransactionMutation.isPending}>
             {recordTransactionMutation.isPending ? 'Recording...' : 'Record'}
           </Button>
         </DialogActions>

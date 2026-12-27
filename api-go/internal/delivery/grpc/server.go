@@ -13,9 +13,11 @@ import (
 	"google.golang.org/grpc/reflection"
 	"google.golang.org/grpc/status"
 	"net"
+	"time"
 )
 
-// GRPCServer represents the gRPC server
+// GRPCServer represents the gRPC server. A call that it does not implement
+// answers Unimplemented, through the embedded servers.
 type GRPCServer struct {
 	pb.UnimplementedCampaignServiceServer
 	pb.UnimplementedABTestServiceServer
@@ -92,17 +94,6 @@ func (s *GRPCServer) ListCampaigns(ctx context.Context, req *pb.ListCampaignsReq
 	return response, nil
 }
 
-// CreateCampaign implements CampaignService.CreateCampaign
-func (s *GRPCServer) CreateCampaign(ctx context.Context, req *pb.CreateCampaignRequest) (*pb.CampaignResponse, error) {
-	// Implementation would convert proto to domain entity and call service
-	return &pb.CampaignResponse{}, nil
-}
-
-// UpdateCampaign implements CampaignService.UpdateCampaign
-func (s *GRPCServer) UpdateCampaign(ctx context.Context, req *pb.UpdateCampaignRequest) (*pb.CampaignResponse, error) {
-	return &pb.CampaignResponse{}, nil
-}
-
 // DeleteCampaign implements CampaignService.DeleteCampaign
 func (s *GRPCServer) DeleteCampaign(ctx context.Context, req *pb.DeleteCampaignRequest) (*pb.DeleteResponse, error) {
 	err := s.campaignService.DeleteCampaign(ctx, organizationID(ctx), req.Id)
@@ -156,21 +147,27 @@ func (s *GRPCServer) GetDashboard(ctx context.Context, req *pb.GetDashboardReque
 	return response, nil
 }
 
-// GetMetrics implements AnalyticsService.GetMetrics
-func (s *GRPCServer) GetMetrics(ctx context.Context, req *pb.GetMetricsRequest) (*pb.MetricsResponse, error) {
-	// Implementation would fetch metrics
-	return &pb.MetricsResponse{}, nil
-}
-
-// StreamMetrics implements AnalyticsService.StreamMetrics
-func (s *GRPCServer) StreamMetrics(req *pb.StreamMetricsRequest, stream pb.AnalyticsService_StreamMetricsServer) error {
-	// Implementation would stream metrics
-	return nil
-}
-
-// Helper function to convert domain Campaign to proto
-func campaignToProto(campaign interface{}) *pb.CampaignResponse {
-	// This would properly convert the domain entity to proto
-	// For now, return empty response
-	return &pb.CampaignResponse{}
+func campaignToProto(c *domain.Campaign) *pb.CampaignResponse {
+	response := &pb.CampaignResponse{
+		Id:                c.ID,
+		Name:              c.Name,
+		Type:              c.Type,
+		Status:            c.Status,
+		Budget:            c.Budget,
+		Spent:             c.Spent,
+		Impressions:       c.Impressions,
+		Clicks:            c.Clicks,
+		Conversions:       c.Conversions,
+		Ctr:               c.CTR(),
+		ConversionRate:    c.ConversionRate(),
+		BudgetUtilization: c.BudgetUtilization(),
+		StartDate:         c.StartDate.Format(time.RFC3339),
+		CreatedAt:         c.CreatedAt.Format(time.RFC3339),
+		UpdatedAt:         c.UpdatedAt.Format(time.RFC3339),
+	}
+	if c.EndDate != nil {
+		end := c.EndDate.Format(time.RFC3339)
+		response.EndDate = &end
+	}
+	return response
 }

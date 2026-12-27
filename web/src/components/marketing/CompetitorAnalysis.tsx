@@ -23,12 +23,10 @@ import { competitorApi } from '@/lib/api-client'
 import type { Competitor } from '@bookmarketing/shared-types'
 
 export function CompetitorAnalysis() {
-  const { data: competitorsResponse, isLoading, refetch } = useQuery({
+  const { data: competitors = [], isLoading, refetch } = useQuery({
     queryKey: ['competitors'],
     queryFn: () => competitorApi.getAll(0, 50),
   })
-
-  const competitors = competitorsResponse?.competitors || []
 
   const getMarketShareColor = (share: number) => {
     if (share > 25) return 'error'

@@ -73,3 +73,21 @@ func TestEmailPageGetsBouncesAndABTests(t *testing.T) {
 		}
 	}
 }
+
+func TestACampaignWithoutAProviderIsNotReportedAsSent(t *testing.T) {
+	api := newIsolationAPI(t)
+	x := api.newTenant(t, "send")
+	t.Setenv("EMAIL_PROVIDER", "")
+	t.Setenv("SMS_PROVIDER", "")
+	for path, table := range map[string]string{
+		"/api/v1/email/campaigns/" + x.ids["email-campaign"] + "/send": "email_campaigns",
+		"/api/v1/sms/campaigns/" + x.ids["sms-campaign"] + "/send":     "sms_campaigns",
+	} {
+		if r := api.request(t, http.MethodPost, path, x.bearer, nil); r.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d %s", path, r.Code, r.Body)
+		}
+		if n := api.count(t, `SELECT COUNT(*) FROM `+table+` WHERE status <> 'draft'`); n != 0 {
+			t.Errorf("%s: %d campaigns left draft although nothing was sent", table, n)
+		}
+	}
+}

@@ -20,6 +20,7 @@ import { Affiliate, AffiliateStats, RegisterAffiliateRequest } from '@/types/aff
 import { TabPanel } from '@/components/TabPanel'
 import { EmptyState } from '@/components/EmptyState'
 import { formatCurrency } from '@/lib/utils'
+import { LoadError } from '@/components/LoadError'
 
 export default function AffiliatesPage() {
   const { user } = useAuth()
@@ -44,7 +45,7 @@ export default function AffiliatesPage() {
   }
 
   // Check if user has affiliate account
-  const { data: myAffiliate, isLoading: myAffiliateLoading, error: myAffiliateError } = useQuery<Affiliate>({
+  const { data: myAffiliate, isLoading: myAffiliateLoading, isError: myAffiliateFailed, error: myAffiliateError } = useQuery<Affiliate>({
     queryKey: ['myAffiliate'],
     queryFn: async () => {
       try {
@@ -60,38 +61,15 @@ export default function AffiliatesPage() {
   })
 
   // Get affiliate stats
-  const { data: stats, isLoading: statsLoading } = useQuery<AffiliateStats>({
+  const { data: stats, isLoading: statsLoading, isError: statsFailed } = useQuery<AffiliateStats>({
     queryKey: ['affiliateStats'],
-    queryFn: async () => {
-      try {
-        return await affiliateApi.getStats()
-      } catch {
-        return {
-          totalAffiliates: 0,
-          activeAffiliates: 0,
-          totalClicks: 0,
-          totalSignups: 0,
-          totalConversions: 0,
-          conversionRate: 0,
-          totalEarnings: 0,
-          totalPaid: 0,
-          pendingPayouts: 0,
-          topAffiliates: [],
-        }
-      }
-    },
+    queryFn: () => affiliateApi.getStats(),
   })
 
   // Get all affiliates
-  const { data: affiliatesResponse, isLoading: affiliatesLoading } = useQuery<{ affiliates: Affiliate[]; total: number }>({
+  const { data: affiliatesResponse, isLoading: affiliatesLoading, isError: affiliatesFailed } = useQuery<{ affiliates: Affiliate[]; total: number }>({
     queryKey: ['affiliates'],
-    queryFn: async () => {
-      try {
-        return await affiliateApi.getAllAffiliates(20, 0)
-      } catch {
-        return { affiliates: [], total: 0 }
-      }
-    },
+    queryFn: () => affiliateApi.getAllAffiliates(20, 0),
   })
 
   const sortedAffiliates = React.useMemo(() => {
@@ -168,6 +146,7 @@ export default function AffiliatesPage() {
 
   return (
     <Box>
+      {(myAffiliateFailed || statsFailed || affiliatesFailed) && <LoadError what="the affiliate data" />}
       {/* Header */}
       <Box sx={{ mb: 4, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <Box>
