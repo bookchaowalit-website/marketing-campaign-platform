@@ -56,18 +56,18 @@ func (r *campaignRepository) Create(ctx context.Context, campaign *domain.Campai
 	return err
 }
 
-// GetByID retrieves a campaign by ID
-func (r *campaignRepository) GetByID(ctx context.Context, organizationID, id string) (*domain.Campaign, error) {
-	query := `
-		SELECT id, organization_id, name, type, status, budget, spent, impressions, clicks, conversions, start_date, end_date, created_at, updated_at
-		FROM campaigns
-		WHERE id = $1 AND organization_id = $2
-	`
+// campaignColumns is the column list that scanCampaign reads, in its order.
+const campaignColumns = "id, organization_id, name, type, status, budget, spent, impressions, clicks, conversions, " +
+	"start_date, end_date, created_at, updated_at"
 
+const selectCampaign = "SELECT " + campaignColumns + " FROM campaigns "
+
+// scanCampaign reads one row of campaignColumns.
+func scanCampaign(row rowScanner) (*domain.Campaign, error) {
 	campaign := &domain.Campaign{}
 	var endDate sql.NullTime
 
-	err := r.db.QueryRowContext(ctx, query, id, organizationID).Scan(
+	err := row.Scan(
 		&campaign.ID,
 		&campaign.OrganizationID,
 		&campaign.Name,
@@ -83,9 +83,8 @@ func (r *campaignRepository) GetByID(ctx context.Context, organizationID, id str
 		&campaign.CreatedAt,
 		&campaign.UpdatedAt,
 	)
-
 	if err != nil {
-		return nil, tenant.NotFound(err)
+		return nil, err
 	}
 
 	if endDate.Valid {
@@ -95,55 +94,25 @@ func (r *campaignRepository) GetByID(ctx context.Context, organizationID, id str
 	return campaign, nil
 }
 
+// GetByID retrieves a campaign by ID
+func (r *campaignRepository) GetByID(ctx context.Context, organizationID, id string) (*domain.Campaign, error) {
+	campaign, err := scanCampaign(r.db.QueryRowContext(ctx, selectCampaign+`WHERE id = $1 AND organization_id = $2`, id, organizationID))
+	if err != nil {
+		return nil, tenant.NotFound(err)
+	}
+
+	return campaign, nil
+}
+
 // GetAllByOrganizationID retrieves all campaigns for an organization with pagination
 func (r *campaignRepository) GetAllByOrganizationID(ctx context.Context, organizationID string, limit, offset int) ([]*domain.Campaign, error) {
-	query := `
-		SELECT id, organization_id, name, type, status, budget, spent, impressions, clicks, conversions, start_date, end_date, created_at, updated_at
-		FROM campaigns
+	query := selectCampaign + `
 		WHERE organization_id = $1
 		ORDER BY created_at DESC
 		LIMIT $2 OFFSET $3
 	`
 
-	rows, err := r.db.QueryContext(ctx, query, organizationID, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	campaigns := make([]*domain.Campaign, 0)
-	for rows.Next() {
-		campaign := &domain.Campaign{}
-		var endDate sql.NullTime
-
-		err := rows.Scan(
-			&campaign.ID,
-			&campaign.OrganizationID,
-			&campaign.Name,
-			&campaign.Type,
-			&campaign.Status,
-			&campaign.Budget,
-			&campaign.Spent,
-			&campaign.Impressions,
-			&campaign.Clicks,
-			&campaign.Conversions,
-			&campaign.StartDate,
-			&endDate,
-			&campaign.CreatedAt,
-			&campaign.UpdatedAt,
-		)
-		if err != nil {
-			return nil, err
-		}
-
-		if endDate.Valid {
-			campaign.EndDate = &endDate.Time
-		}
-
-		campaigns = append(campaigns, campaign)
-	}
-
-	return campaigns, rows.Err()
+	return queryRows(ctx, r.db, scanCampaign, query, organizationID, limit, offset)
 }
 
 // Update updates an existing campaign
@@ -190,104 +159,24 @@ func (r *campaignRepository) Delete(ctx context.Context, organizationID, id stri
 
 // GetByStatus retrieves campaigns by status for an organization
 func (r *campaignRepository) GetByStatus(ctx context.Context, organizationID, status string, limit, offset int) ([]*domain.Campaign, error) {
-	query := `
-		SELECT id, organization_id, name, type, status, budget, spent, impressions, clicks, conversions, start_date, end_date, created_at, updated_at
-		FROM campaigns
+	query := selectCampaign + `
 		WHERE organization_id = $1 AND status = $2
 		ORDER BY created_at DESC
 		LIMIT $3 OFFSET $4
 	`
 
-	rows, err := r.db.QueryContext(ctx, query, organizationID, status, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	campaigns := make([]*domain.Campaign, 0)
-	for rows.Next() {
-		campaign := &domain.Campaign{}
-		var endDate sql.NullTime
-
-		err := rows.Scan(
-			&campaign.ID,
-			&campaign.OrganizationID,
-			&campaign.Name,
-			&campaign.Type,
-			&campaign.Status,
-			&campaign.Budget,
-			&campaign.Spent,
-			&campaign.Impressions,
-			&campaign.Clicks,
-			&campaign.Conversions,
-			&campaign.StartDate,
-			&endDate,
-			&campaign.CreatedAt,
-			&campaign.UpdatedAt,
-		)
-		if err != nil {
-			return nil, err
-		}
-
-		if endDate.Valid {
-			campaign.EndDate = &endDate.Time
-		}
-
-		campaigns = append(campaigns, campaign)
-	}
-
-	return campaigns, rows.Err()
+	return queryRows(ctx, r.db, scanCampaign, query, organizationID, status, limit, offset)
 }
 
 // GetByType retrieves campaigns by type for an organization
 func (r *campaignRepository) GetByType(ctx context.Context, organizationID, campaignType string, limit, offset int) ([]*domain.Campaign, error) {
-	query := `
-		SELECT id, organization_id, name, type, status, budget, spent, impressions, clicks, conversions, start_date, end_date, created_at, updated_at
-		FROM campaigns
+	query := selectCampaign + `
 		WHERE organization_id = $1 AND type = $2
 		ORDER BY created_at DESC
 		LIMIT $3 OFFSET $4
 	`
 
-	rows, err := r.db.QueryContext(ctx, query, organizationID, campaignType, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	campaigns := make([]*domain.Campaign, 0)
-	for rows.Next() {
-		campaign := &domain.Campaign{}
-		var endDate sql.NullTime
-
-		err := rows.Scan(
-			&campaign.ID,
-			&campaign.OrganizationID,
-			&campaign.Name,
-			&campaign.Type,
-			&campaign.Status,
-			&campaign.Budget,
-			&campaign.Spent,
-			&campaign.Impressions,
-			&campaign.Clicks,
-			&campaign.Conversions,
-			&campaign.StartDate,
-			&endDate,
-			&campaign.CreatedAt,
-			&campaign.UpdatedAt,
-		)
-		if err != nil {
-			return nil, err
-		}
-
-		if endDate.Valid {
-			campaign.EndDate = &endDate.Time
-		}
-
-		campaigns = append(campaigns, campaign)
-	}
-
-	return campaigns, rows.Err()
+	return queryRows(ctx, r.db, scanCampaign, query, organizationID, campaignType, limit, offset)
 }
 
 // Helper function to generate UUID

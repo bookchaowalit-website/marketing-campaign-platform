@@ -1,5 +1,5 @@
 from typing import List, Dict, Any
-from datetime import datetime
+from datetime import datetime, timezone
 from app.schemas.seo import SEOMetrics, SEOMetricsResponse, KeywordAnalysis, SEOAuditResponse, SEOAuditIssue
 import random
 
@@ -20,7 +20,7 @@ class SEOAnalyzer:
             page_speed=random.randint(60, 95),
             mobile_friendly=random.choice([True, True, True, False]),
             ssl_enabled=True,
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(timezone.utc).replace(tzinfo=None),
         )
         
         trends = {
@@ -74,7 +74,7 @@ class SEOAnalyzer:
         return SEOAuditResponse(
             domain=domain,
             overall_score=overall_score,
-            audit_date=datetime.utcnow(),
+            audit_date=datetime.now(timezone.utc).replace(tzinfo=None),
             issues=issues,
             metrics=metrics_response.metrics,
             recommendations=metrics_response.recommendations
@@ -93,7 +93,7 @@ class SEOAnalyzer:
                 "domain_authority": random.randint(20, 90),
                 "page_authority": random.randint(15, 80),
                 "follow": random.choice([True, False]),
-                "first_seen": datetime.utcnow(),
+                "first_seen": datetime.now(timezone.utc).replace(tzinfo=None),
             })
         
         return backlinks
@@ -128,7 +128,7 @@ class SEOAnalyzer:
             "change": random.randint(-10, 10),
             "search_volume": random.randint(1000, 50000),
             "difficulty": random.randint(20, 90),
-            "tracked_at": datetime.utcnow(),
+            "tracked_at": datetime.now(timezone.utc).replace(tzinfo=None),
         }
     
     def _generate_recommendations(self, metrics: SEOMetrics) -> List[str]:

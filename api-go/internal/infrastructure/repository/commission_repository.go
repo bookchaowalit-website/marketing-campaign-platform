@@ -58,19 +58,19 @@ func (r *commissionRepository) Create(ctx context.Context, commission *domain.Co
 	return err
 }
 
-// GetByID retrieves a commission by ID
-func (r *commissionRepository) GetByID(ctx context.Context, id string) (*domain.Commission, error) {
-	query := `
-		SELECT id, affiliate_id, referral_id, amount, status, type, description, reference_id,
-			created_at, updated_at, approved_at, approved_by, paid_at, payout_id
-		FROM commissions WHERE id = $1
-	`
+// commissionColumns is the column list that scanCommission reads, in its order.
+const commissionColumns = "id, affiliate_id, referral_id, amount, status, type, description, reference_id, " +
+	"created_at, updated_at, approved_at, approved_by, paid_at, payout_id"
 
+const selectCommission = "SELECT " + commissionColumns + " FROM commissions "
+
+// scanCommission reads one row of commissionColumns.
+func scanCommission(row rowScanner) (*domain.Commission, error) {
 	commission := &domain.Commission{}
 	var referralID, description, referenceID, approvedBy, payoutID sql.NullString
 	var approvedAt, paidAt sql.NullTime
 
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
+	err := row.Scan(
 		&commission.ID,
 		&commission.AffiliateID,
 		&referralID,
@@ -86,7 +86,6 @@ func (r *commissionRepository) GetByID(ctx context.Context, id string) (*domain.
 		&paidAt,
 		&payoutID,
 	)
-
 	if err != nil {
 		return nil, err
 	}
@@ -116,144 +115,31 @@ func (r *commissionRepository) GetByID(ctx context.Context, id string) (*domain.
 	return commission, nil
 }
 
+// GetByID retrieves a commission by ID
+func (r *commissionRepository) GetByID(ctx context.Context, id string) (*domain.Commission, error) {
+	return scanCommission(r.db.QueryRowContext(ctx, selectCommission+`WHERE id = $1`, id))
+}
+
 // GetAllByAffiliateID retrieves all commissions for an affiliate with pagination
 func (r *commissionRepository) GetAllByAffiliateID(ctx context.Context, affiliateID string, limit, offset int) ([]*domain.Commission, error) {
-	query := `
-		SELECT id, affiliate_id, referral_id, amount, status, type, description, reference_id,
-			created_at, updated_at, approved_at, approved_by, paid_at, payout_id
-		FROM commissions WHERE affiliate_id = $1
+	query := selectCommission + `
+		WHERE affiliate_id = $1
 		ORDER BY created_at DESC
 		LIMIT $2 OFFSET $3
 	`
 
-	rows, err := r.db.QueryContext(ctx, query, affiliateID, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	commissions := make([]*domain.Commission, 0)
-	for rows.Next() {
-		commission := &domain.Commission{}
-		var referralID, description, referenceID, approvedBy, payoutID sql.NullString
-		var approvedAt, paidAt sql.NullTime
-
-		err := rows.Scan(
-			&commission.ID,
-			&commission.AffiliateID,
-			&referralID,
-			&commission.Amount,
-			&commission.Status,
-			&commission.Type,
-			&description,
-			&referenceID,
-			&commission.CreatedAt,
-			&commission.UpdatedAt,
-			&approvedAt,
-			&approvedBy,
-			&paidAt,
-			&payoutID,
-		)
-		if err != nil {
-			return nil, err
-		}
-
-		if referralID.Valid {
-			commission.ReferralID = referralID.String
-		}
-		if description.Valid {
-			commission.Description = description.String
-		}
-		if referenceID.Valid {
-			commission.ReferenceID = referenceID.String
-		}
-		if approvedAt.Valid {
-			commission.ApprovedAt = &approvedAt.Time
-		}
-		if approvedBy.Valid {
-			commission.ApprovedBy = approvedBy.String
-		}
-		if paidAt.Valid {
-			commission.PaidAt = &paidAt.Time
-		}
-		if payoutID.Valid {
-			commission.PayoutID = payoutID.String
-		}
-
-		commissions = append(commissions, commission)
-	}
-
-	return commissions, rows.Err()
+	return queryRows(ctx, r.db, scanCommission, query, affiliateID, limit, offset)
 }
 
 // GetByStatus retrieves commissions by status for an affiliate
 func (r *commissionRepository) GetByStatus(ctx context.Context, affiliateID, status string, limit, offset int) ([]*domain.Commission, error) {
-	query := `
-		SELECT id, affiliate_id, referral_id, amount, status, type, description, reference_id,
-			created_at, updated_at, approved_at, approved_by, paid_at, payout_id
-		FROM commissions WHERE affiliate_id = $1 AND status = $2
+	query := selectCommission + `
+		WHERE affiliate_id = $1 AND status = $2
 		ORDER BY created_at DESC
 		LIMIT $3 OFFSET $4
 	`
 
-	rows, err := r.db.QueryContext(ctx, query, affiliateID, status, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	commissions := make([]*domain.Commission, 0)
-	for rows.Next() {
-		commission := &domain.Commission{}
-		var referralID, description, referenceID, approvedBy, payoutID sql.NullString
-		var approvedAt, paidAt sql.NullTime
-
-		err := rows.Scan(
-			&commission.ID,
-			&commission.AffiliateID,
-			&referralID,
-			&commission.Amount,
-			&commission.Status,
-			&commission.Type,
-			&description,
-			&referenceID,
-			&commission.CreatedAt,
-			&commission.UpdatedAt,
-			&approvedAt,
-			&approvedBy,
-			&paidAt,
-			&payoutID,
-		)
-		if err != nil {
-			return nil, err
-		}
-
-		if referralID.Valid {
-			commission.ReferralID = referralID.String
-		}
-		if description.Valid {
-			commission.Description = description.String
-		}
-		if referenceID.Valid {
-			commission.ReferenceID = referenceID.String
-		}
-		if approvedAt.Valid {
-			commission.ApprovedAt = &approvedAt.Time
-		}
-		if approvedBy.Valid {
-			commission.ApprovedBy = approvedBy.String
-		}
-		if paidAt.Valid {
-			commission.PaidAt = &paidAt.Time
-		}
-		if payoutID.Valid {
-			commission.PayoutID = payoutID.String
-		}
-
-		commissions = append(commissions, commission)
-	}
-
-	return commissions, rows.Err()
+	return queryRows(ctx, r.db, scanCommission, query, affiliateID, status, limit, offset)
 }
 
 // GetPendingByAffiliateID retrieves all pending commissions for an affiliate
