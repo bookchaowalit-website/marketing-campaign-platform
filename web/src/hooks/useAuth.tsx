@@ -3,6 +3,7 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { authApi } from '@/lib/api-client'
+import { expiresSoon, sessionRefused } from '@/lib/session'
 import type { User } from '@bookmarketing/shared-types'
 
 interface AuthContextType {
@@ -38,7 +39,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       localStorage.setItem('refresh_token', response.refresh_token)
       setToken(response.token)
     } catch (error) {
-      clearAuth()
+      if (sessionRefused(error)) clearAuth()
       throw error
     }
   }
@@ -55,12 +56,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setToken(storedToken)
       setUser(JSON.parse(storedUser))
 
-      // Try to refresh token if it's close to expiring
-      if (storedRefreshToken) {
-        refreshAuthToken(storedRefreshToken).catch(() => {
-          // Refresh failed, clear auth
-          clearAuth()
-        })
+      // Refresh a session that is close to its end before any page uses it.
+      if (storedRefreshToken && expiresSoon(storedToken)) {
+        refreshAuthToken(storedRefreshToken).catch(() => {}).finally(() => setIsLoading(false))
+        return
       }
     }
     setIsLoading(false)
@@ -113,8 +112,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await refreshAuthToken(refreshToken)
     } catch (error) {
-      clearAuth()
-      router.push('/login')
+      if (sessionRefused(error)) router.push('/login')
     }
   }
 
