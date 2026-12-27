@@ -542,50 +542,24 @@ func (s *EmailCampaignService) CompleteABTest(ctx context.Context, orgID, testID
 		return nil, fmt.Errorf("failed to get campaign B stats: %w", err)
 	}
 
-	// Determine winner based on test metric
-	var winner string
-	switch abTest.TestMetric {
-	case "open_rate":
-		if deliveredA > 0 && deliveredB > 0 {
-			rateA := float64(openA) / float64(deliveredA)
-			rateB := float64(openB) / float64(deliveredB)
-			if rateA > rateB {
-				winner = "A"
-			} else {
-				winner = "B"
-			}
-		} else if deliveredA > 0 {
-			winner = "A"
-		} else if deliveredB > 0 {
-			winner = "B"
-		} else {
-			winner = "A" // Default to A if no deliveries
+	// A winner needs mail that reached people on both sides; without it there is nothing to compare.
+	if deliveredA == 0 || deliveredB == 0 {
+		return nil, errors.New("both campaigns need delivered emails before the test can be completed")
+	}
+	rateA, rateB := float64(openA)/float64(deliveredA), float64(openB)/float64(deliveredB)
+	if abTest.TestMetric == "click_rate" {
+		rateA, rateB = float64(clickA)/float64(deliveredA), float64(clickB)/float64(deliveredB)
+	}
+	var winner *string // nil: a tie
+	if rateA != rateB {
+		side := "A"
+		if rateB > rateA {
+			side = "B"
 		}
-	case "click_rate":
-		if deliveredA > 0 && deliveredB > 0 {
-			rateA := float64(clickA) / float64(deliveredA)
-			rateB := float64(clickB) / float64(deliveredB)
-			if rateA > rateB {
-				winner = "A"
-			} else {
-				winner = "B"
-			}
-		} else if deliveredA > 0 {
-			winner = "A"
-		} else if deliveredB > 0 {
-			winner = "B"
-		} else {
-			winner = "A"
-		}
-	default:
-		winner = "A"
+		winner = &side
 	}
 
 	now := time.Now()
-	winnerCampaignID := abTest.CampaignIDA
-	if winner == "B" {
-		winnerCampaignID = abTest.CampaignIDB
-	}
 
 	// Update A/B test
 	_, err = s.db.ExecContext(ctx, `
@@ -597,23 +571,22 @@ func (s *EmailCampaignService) CompleteABTest(ctx context.Context, orgID, testID
 		return nil, fmt.Errorf("failed to update A/B test: %w", err)
 	}
 
-	// Update winner campaign status to "sent" and loser to "cancelled"
-	winnerStatus := "sent"
-	s.db.ExecContext(ctx, `
-		UPDATE email_campaigns SET status = $1, updated_at = NOW() WHERE id = $2
-	`, winnerStatus, winnerCampaignID)
-
-	loserStatus := "cancelled"
-	loserID := abTest.CampaignIDB
-	if winner == "B" {
-		loserID = abTest.CampaignIDA
+	// The winner counts as sent and the other one is cancelled. After a tie both stay as they are.
+	if winner != nil {
+		winnerID, loserID := abTest.CampaignIDA, abTest.CampaignIDB
+		if *winner == "B" {
+			winnerID, loserID = loserID, winnerID
+		}
+		if _, err = s.db.ExecContext(ctx, `
+			UPDATE email_campaigns SET status = CASE WHEN id = $1 THEN 'sent' ELSE 'cancelled' END, updated_at = NOW()
+			WHERE id IN ($1, $2) AND organization_id = $3
+		`, winnerID, loserID, orgID); err != nil {
+			return nil, fmt.Errorf("failed to update the campaigns: %w", err)
+		}
 	}
-	s.db.ExecContext(ctx, `
-		UPDATE email_campaigns SET status = $1, updated_at = NOW() WHERE id = $2
-	`, loserStatus, loserID)
 
 	abTest.Status = "completed"
-	abTest.Winner = &winner
+	abTest.Winner = winner
 	abTest.CompletedAt = &now
 
 	return &abTest, nil

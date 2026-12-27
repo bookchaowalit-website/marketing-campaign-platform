@@ -32,3 +32,21 @@ describe("calls to the Go API", () => {
     assert.match(router, /Group\("\/api\/v1"\)/);
   });
 });
+
+describe("the email and integration pages", () => {
+  const page = (name: string) => readFileSync(new URL(`../src/app/(dashboard)/${name}/page.tsx`, import.meta.url), "utf8");
+  const service = readFileSync(new URL("../../api-go/internal/application/service/email_campaign_service.go", import.meta.url), "utf8");
+
+  it("use the A/B test and analytics names of the server", () => {
+    const email = page("email-campaigns");
+    for (const name of ["campaign_id_a", "campaign_id_b", "campaign_name_a", "campaign_name_b", "test_metric", "total_sent"]) {
+      assert.match(service, new RegExp(`json:"${name}"`));
+      assert.ok(email.includes(name), name);
+    }
+    assert.match(email, /abTestsData\?\.ab_tests/);
+  });
+
+  it("keep the account for the link dialog after its menu closed", () => {
+    assert.match(page("integrations"), /accountId: linkAccountId/);
+  });
+});

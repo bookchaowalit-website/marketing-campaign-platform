@@ -38,7 +38,7 @@ export default function EmailCampaignsPage() {
     name: '', subject: '', preheader: '', content: '', list_ids: [] as string[],
   })
   const [abTestForm, setABTestForm] = useState({
-    name: '', campaign_a_id: '', campaign_b_id: '', metric: 'open_rate',
+    campaign_id_a: '', campaign_id_b: '', test_metric: 'open_rate',
   })
 
   const { data: campaignsData, isLoading: campaignsLoading, isError: campaignsFailed } = useQuery({
@@ -66,7 +66,7 @@ export default function EmailCampaignsPage() {
     ...c, sent: c.sent_count, opened: c.opened_count, clicked: c.clicked_count, bounced: c.bounced_count,
   }))
   const lists = listsData?.lists ?? []
-  const abTests = abTestsData?.tests ?? []
+  const abTests = abTestsData?.ab_tests ?? []
 
   const createCampaignMutation = useMutation({
     mutationFn: async (data: typeof campaignForm) => {
@@ -100,7 +100,7 @@ export default function EmailCampaignsPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['email-ab-tests'] })
       setOpenABTestDialog(false)
-      setABTestForm({ name: '', campaign_a_id: '', campaign_b_id: '', metric: 'open_rate' })
+      setABTestForm({ campaign_id_a: '', campaign_id_b: '', test_metric: 'open_rate' })
       toast.success('A/B test created successfully')
     },
     onError: () => toast.error('Failed to create A/B test'),
@@ -109,7 +109,7 @@ export default function EmailCampaignsPage() {
   const handleViewAnalytics = async (campaign: any) => {
     try {
       const data = await emailCampaignApi.getAnalytics(campaign.id)
-      setAnalyticsData(data)
+      setAnalyticsData({ ...data, sent: data.total_sent })
     } catch {
       setAnalyticsData({
         sent: campaign.sent,
@@ -168,7 +168,7 @@ export default function EmailCampaignsPage() {
   return (
     <Box>
       {/* Header */}
-      <Box sx={{ mb: 4, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <Box sx={{ mb: 4, display: 'flex', flexWrap: 'wrap', gap: 2, justifyContent: 'space-between', alignItems: 'center' }}>
         <Typography variant="h4" fontWeight="bold">
           Email Campaigns
         </Typography>
@@ -300,7 +300,6 @@ export default function EmailCampaignsPage() {
                         <TableCell>Test Metric</TableCell>
                         <TableCell>Status</TableCell>
                         <TableCell>Winner</TableCell>
-                        <TableCell>Winner Rate</TableCell>
                       </TableRow>
                     </TableHead>
                     <TableBody>
@@ -313,11 +312,11 @@ export default function EmailCampaignsPage() {
                       ) : (
                         abTests.map((test: any) => (
                           <TableRow key={test.id} hover>
-                            <TableCell><Typography fontWeight="medium">{test.name || `${test.campaign_a} vs ${test.campaign_b}`}</Typography></TableCell>
-                            <TableCell>{test.campaign_a}</TableCell>
-                            <TableCell>{test.campaign_b}</TableCell>
+                            <TableCell><Typography fontWeight="medium">{`${test.campaign_name_a} vs ${test.campaign_name_b}`}</Typography></TableCell>
+                            <TableCell>{test.campaign_name_a}</TableCell>
+                            <TableCell>{test.campaign_name_b}</TableCell>
                             <TableCell>
-                              <Chip label={test.metric} size="small" variant="outlined" />
+                              <Chip label={test.test_metric} size="small" variant="outlined" />
                             </TableCell>
                             <TableCell>
                               <Chip label={test.status} size="small" color={getStatusColor(test.status)} />
@@ -329,7 +328,6 @@ export default function EmailCampaignsPage() {
                                 <Typography variant="body2" color="text.secondary">-</Typography>
                               )}
                             </TableCell>
-                            <TableCell>{test.winner_rate ? `${test.winner_rate}%` : '-'}</TableCell>
                           </TableRow>
                         ))
                       )}
@@ -410,18 +408,12 @@ export default function EmailCampaignsPage() {
         <DialogContent>
           <Box sx={{ pt: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
             <TextField
-              label="Test Name"
-              fullWidth
-              value={abTestForm.name}
-              onChange={(e) => setABTestForm({ ...abTestForm, name: e.target.value })}
-            />
-            <TextField
               label="Campaign A"
               fullWidth
               select
               SelectProps={{ native: true }}
-              value={abTestForm.campaign_a_id}
-              onChange={(e) => setABTestForm({ ...abTestForm, campaign_a_id: e.target.value })}
+              value={abTestForm.campaign_id_a}
+              onChange={(e) => setABTestForm({ ...abTestForm, campaign_id_a: e.target.value })}
             >
               <option value="">-- Select Campaign A --</option>
               {campaigns.map((c: any) => (
@@ -433,8 +425,8 @@ export default function EmailCampaignsPage() {
               fullWidth
               select
               SelectProps={{ native: true }}
-              value={abTestForm.campaign_b_id}
-              onChange={(e) => setABTestForm({ ...abTestForm, campaign_b_id: e.target.value })}
+              value={abTestForm.campaign_id_b}
+              onChange={(e) => setABTestForm({ ...abTestForm, campaign_id_b: e.target.value })}
             >
               <option value="">-- Select Campaign B --</option>
               {campaigns.map((c: any) => (
@@ -445,8 +437,8 @@ export default function EmailCampaignsPage() {
               label="Test Metric"
               fullWidth
               select
-              value={abTestForm.metric}
-              onChange={(e) => setABTestForm({ ...abTestForm, metric: e.target.value })}
+              value={abTestForm.test_metric}
+              onChange={(e) => setABTestForm({ ...abTestForm, test_metric: e.target.value })}
             >
               <MenuItem value="open_rate">Open Rate</MenuItem>
               <MenuItem value="click_rate">Click Rate</MenuItem>

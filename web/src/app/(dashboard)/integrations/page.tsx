@@ -55,6 +55,8 @@ export default function IntegrationsPage() {
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null)
   const [selectedAccount, setSelectedAccount] = useState<ExternalAccount | null>(null)
   const [linkDialogOpen, setLinkDialogOpen] = useState(false)
+  // The menu forgets its account when it closes, so the dialog keeps its own.
+  const [linkAccountId, setLinkAccountId] = useState('')
   const [productUrl, setProductUrl] = useState('')
   const [generatedLink, setGeneratedLink] = useState('')
 
@@ -164,8 +166,8 @@ export default function IntegrationsPage() {
   }
 
   const handleGenerateLink = () => {
-    if (selectedAccount && productUrl) {
-      generateLinkMutation.mutate({ accountId: selectedAccount.id, url: productUrl })
+    if (linkAccountId && productUrl) {
+      generateLinkMutation.mutate({ accountId: linkAccountId, url: productUrl })
     }
   }
 
@@ -196,7 +198,7 @@ export default function IntegrationsPage() {
       if (orderOrderBy === 'platform') return (a.platform || '').localeCompare(b.platform || '') * mod
       if (orderOrderBy === 'status') return (a.orderStatus || '').localeCompare(b.orderStatus || '') * mod
       if (orderOrderBy === 'amount') return ((a.orderAmount || 0) - (b.orderAmount || 0)) * mod
-      if (orderOrderBy === 'date') return new Date(a.orderDate || 0).getTime() - new Date(b.orderDate || 0).getTime() * mod
+      if (orderOrderBy === 'date') return (new Date(a.orderDate || 0).getTime() - new Date(b.orderDate || 0).getTime()) * mod
       return 0
     })
   }, [dashboard, orderOrderBy, orderOrder])
@@ -320,7 +322,7 @@ export default function IntegrationsPage() {
                             </Typography>
                           </Box>
                         </Box>
-                        <IconButton size="small" onClick={(e) => handleMenuOpen(e, account)}>
+                        <IconButton size="small" aria-label={`Options for ${account.platform} account`} onClick={(e) => handleMenuOpen(e, account)}>
                           <MoreVertIcon />
                         </IconButton>
                       </Box>
@@ -467,7 +469,7 @@ export default function IntegrationsPage() {
           <ListItemIcon><SyncIcon fontSize="small" /></ListItemIcon>
           <ListItemText>Sync Now</ListItemText>
         </MenuItem>
-        <MenuItem onClick={() => { setLinkDialogOpen(true); handleMenuClose() }}>
+        <MenuItem onClick={() => { setLinkAccountId(selectedAccount?.id ?? ''); setLinkDialogOpen(true); handleMenuClose() }}>
           <ListItemIcon><LinkIcon fontSize="small" /></ListItemIcon>
           <ListItemText>Generate Link</ListItemText>
         </MenuItem>
@@ -563,10 +565,10 @@ export default function IntegrationsPage() {
                 <Typography variant="body2" sx={{ wordBreak: 'break-all', flex: 1 }}>
                   {generatedLink}
                 </Typography>
-                <IconButton size="small" onClick={() => copyToClipboard(generatedLink)}>
+                <IconButton size="small" aria-label="Copy link" onClick={() => copyToClipboard(generatedLink)}>
                   <ContentCopyIcon fontSize="small" />
                 </IconButton>
-                <IconButton size="small" onClick={() => window.open(generatedLink, '_blank')}>
+                <IconButton size="small" aria-label="Open link in a new tab" onClick={() => window.open(generatedLink, '_blank')}>
                   <OpenInNewIcon fontSize="small" />
                 </IconButton>
               </Box>

@@ -190,7 +190,7 @@ export default function NotificationBell() {
         ref={anchorRef}
         color="inherit"
         onClick={handleOpen}
-        aria-label="Open notifications"
+        aria-label={unreadCount > 0 ? `Open notifications, ${unreadCount} unread` : 'Open notifications'}
         aria-controls={open ? 'notification-popover' : undefined}
         aria-haspopup="true"
         aria-expanded={open ? 'true' : undefined}

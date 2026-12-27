@@ -327,7 +327,7 @@ export default function MarketingHubPage() {
                   </Button>
                 </Box>
                 {campaignsLoading ? <Skeleton height={200} /> : (
-                  <TableContainer>
+                  <TableContainer tabIndex={0} role="region" aria-label="Email Campaigns">
                     <Table size="small">
                       <TableHead>
                         <TableRow>
@@ -363,7 +363,7 @@ export default function MarketingHubPage() {
                   </Button>
                 </Box>
                 {listsLoading ? <Skeleton height={200} /> : (
-                  <TableContainer>
+                  <TableContainer tabIndex={0} role="region" aria-label="Email Lists">
                     <Table size="small">
                       <TableHead>
                         <TableRow>
@@ -397,7 +397,7 @@ export default function MarketingHubPage() {
                   </Button>
                 </Box>
                 {subscribersLoading ? <Skeleton height={150} /> : (
-                  <TableContainer>
+                  <TableContainer tabIndex={0} role="region" aria-label="Recent Subscribers">
                     <Table size="small">
                       <TableHead>
                         <TableRow>
@@ -439,7 +439,7 @@ export default function MarketingHubPage() {
               </Button>
             </Box>
             {postsLoading ? <Skeleton height={300} /> : (
-              <TableContainer>
+              <TableContainer tabIndex={0} role="region" aria-label="Social Media Posts">
                 <Table>
                   <TableHead>
                     <TableRow>
@@ -489,7 +489,7 @@ export default function MarketingHubPage() {
               </Button>
             </Box>
             {pagesLoading ? <Skeleton height={300} /> : (
-              <TableContainer>
+              <TableContainer tabIndex={0} role="region" aria-label="Landing Pages">
                 <Table>
                   <TableHead>
                     <TableRow>
@@ -535,7 +535,7 @@ export default function MarketingHubPage() {
               </Button>
             </Box>
             {workflowsLoading ? <Skeleton height={300} /> : (
-              <TableContainer>
+              <TableContainer tabIndex={0} role="region" aria-label="Automation Workflows">
                 <Table>
                   <TableHead>
                     <TableRow>
@@ -577,7 +577,7 @@ export default function MarketingHubPage() {
               </Button>
             </Box>
             {influencersLoading ? <Skeleton height={300} /> : (
-              <TableContainer>
+              <TableContainer tabIndex={0} role="region" aria-label="Influencers">
                 <Table>
                   <TableHead>
                     <TableRow>

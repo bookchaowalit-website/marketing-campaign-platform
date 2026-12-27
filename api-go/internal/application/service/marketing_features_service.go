@@ -97,9 +97,14 @@ func (s *EmailMarketingService) AddSubscriber(ctx context.Context, orgID, email,
 
 	// Insert subscriber
 	query := `INSERT INTO email_subscribers (id, organization_id, email, first_name, last_name, source, status, created_at, updated_at)
-	          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (organization_id, email) DO UPDATE SET first_name = $4, last_name = $5, updated_at = $8 RETURNING id`
+	          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (organization_id, email) DO UPDATE SET
+	              first_name = COALESCE(NULLIF($4, ''), email_subscribers.first_name),
+	              last_name = COALESCE(NULLIF($5, ''), email_subscribers.last_name),
+	              updated_at = $9
+	          RETURNING id, COALESCE(first_name, ''), COALESCE(last_name, ''), COALESCE(source, ''), status, created_at`
 
-	err = tx.QueryRowContext(ctx, query, subscriber.ID, subscriber.OrganizationID, subscriber.Email, subscriber.FirstName, subscriber.LastName, subscriber.Source, subscriber.Status, subscriber.CreatedAt, subscriber.UpdatedAt).Scan(&subscriber.ID)
+	err = tx.QueryRowContext(ctx, query, subscriber.ID, subscriber.OrganizationID, subscriber.Email, subscriber.FirstName, subscriber.LastName, subscriber.Source, subscriber.Status, subscriber.CreatedAt, subscriber.UpdatedAt).Scan(
+		&subscriber.ID, &subscriber.FirstName, &subscriber.LastName, &subscriber.Source, &subscriber.Status, &subscriber.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -109,9 +114,14 @@ func (s *EmailMarketingService) AddSubscriber(ctx context.Context, orgID, email,
 		if err := tenant.RequireOwned(ctx, tx, tenant.EmailLists, orgID, listID); err != nil {
 			return nil, err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO email_list_subscribers (list_id, subscriber_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, listID, subscriber.ID)
+		added, err := tx.ExecContext(ctx, `INSERT INTO email_list_subscribers (list_id, subscriber_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, listID, subscriber.ID)
 		if err != nil {
 			return nil, err
+		}
+		if n, err := added.RowsAffected(); err != nil {
+			return nil, err
+		} else if n == 0 {
+			continue // already on the list: do not count it twice
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE email_lists SET subscriber_count = subscriber_count + 1 WHERE id = $1 AND organization_id = $2`, listID, orgID)
 		if err != nil {
@@ -212,7 +222,7 @@ func (s *EmailMarketingService) GetCampaigns(ctx context.Context, orgID string, 
 		return nil, 0, err
 	}
 
-	query := `SELECT id, organization_id, name, subject, status, recipient_count, sent_count, opened_count, clicked_count, open_rate, click_rate, created_at 
+	query := `SELECT id, organization_id, name, subject, status, recipient_count, sent_count, opened_count, clicked_count, COALESCE(bounced_count, 0), open_rate, click_rate, created_at 
 	          FROM email_campaigns WHERE organization_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3`
 
 	rows, err := s.db.QueryContext(ctx, query, orgID, limit, offset)
@@ -224,7 +234,7 @@ func (s *EmailMarketingService) GetCampaigns(ctx context.Context, orgID string, 
 	campaigns := make([]*domain.EmailCampaign, 0)
 	for rows.Next() {
 		camp := &domain.EmailCampaign{}
-		err := rows.Scan(&camp.ID, &camp.OrganizationID, &camp.Name, &camp.Subject, &camp.Status, &camp.RecipientCount, &camp.SentCount, &camp.OpenedCount, &camp.ClickedCount, &camp.OpenRate, &camp.ClickRate, &camp.CreatedAt)
+		err := rows.Scan(&camp.ID, &camp.OrganizationID, &camp.Name, &camp.Subject, &camp.Status, &camp.RecipientCount, &camp.SentCount, &camp.OpenedCount, &camp.ClickedCount, &camp.BouncedCount, &camp.OpenRate, &camp.ClickRate, &camp.CreatedAt)
 		if err != nil {
 			return nil, 0, err
 		}

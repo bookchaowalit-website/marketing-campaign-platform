@@ -162,10 +162,11 @@ export default function Sidebar({ onItemClick }: SidebarProps) {
 
       <List sx={{ px: 1 }}>
         {navGroups.map((group) => (
-          <Box key={group.subheader}>
-            <ListSubheader sx={{ lineHeight: 2, bgcolor: 'transparent', fontSize: '0.7rem' }} disableSticky>
+          <Box component="li" key={group.subheader}>
+            <ListSubheader component="div" sx={{ lineHeight: 2, bgcolor: 'transparent', fontSize: '0.7rem' }} disableSticky>
               {group.subheader.toUpperCase()}
             </ListSubheader>
+            <List disablePadding aria-label={group.subheader}>
             {group.items.map((item) => (
               <ListItem key={item.href} disablePadding>
                 <ListItemButton
@@ -192,6 +193,7 @@ export default function Sidebar({ onItemClick }: SidebarProps) {
                 </ListItemButton>
               </ListItem>
             ))}
+            </List>
           </Box>
         ))}
       </List>
