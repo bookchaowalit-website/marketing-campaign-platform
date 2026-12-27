@@ -353,7 +353,50 @@ func (s *AuthService) ResetPassword(ctx context.Context, token, newPassword stri
 	}
 
 	// Mark reset token as used
-	return s.passwordResetRepo.MarkAsUsed(token)
+	if err := s.passwordResetRepo.MarkAsUsed(token); err != nil {
+		return err
+	}
+	return s.refreshRepo.RevokeAll(resetToken.UserID)
+}
+
+// ChangePassword sets a new password for someone who knows the current one. It
+// ends every session, and answers with a new one for the caller.
+func (s *AuthService) ChangePassword(ctx context.Context, userID, current, next string) (*AuthResponse, error) {
+	user, err := s.userRepo.GetByID(userID)
+	if err != nil {
+		return nil, ErrUserNotFound
+	}
+	user, err = s.userRepo.GetByEmail(user.Email) // the lookup that reads the password hash
+	if err != nil {
+		return nil, ErrUserNotFound
+	}
+	if bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(current)) != nil {
+		return nil, ErrInvalidCredentials
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(next), bcrypt.DefaultCost)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.userRepo.ResetPassword(userID, string(hash)); err != nil {
+		return nil, err
+	}
+	if err := s.refreshRepo.RevokeAll(userID); err != nil {
+		return nil, err
+	}
+	return s.Login(ctx, user.Email, next)
+}
+
+// UpdateProfile changes what users may change about themselves: their name.
+func (s *AuthService) UpdateProfile(ctx context.Context, userID, fullName string) (*domain.User, error) {
+	user, err := s.userRepo.GetByID(userID)
+	if err != nil {
+		return nil, ErrUserNotFound
+	}
+	user.FullName = fullName
+	if err := s.userRepo.Update(user); err != nil {
+		return nil, err
+	}
+	return user, nil
 }
 
 // SendVerificationEmail generates and sends email verification token

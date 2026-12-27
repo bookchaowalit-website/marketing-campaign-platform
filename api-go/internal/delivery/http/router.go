@@ -281,6 +281,11 @@ func NewRouter(db *sql.DB) *Router {
 		{
 			// Auth protected routes
 			protected.GET("/auth/me", authHandler.GetMe)
+			protected.PUT("/auth/me", authHandler.UpdateMe)
+			// Limited like the sign-in: it also tells whether a password is right.
+			protected.POST("/auth/change-password", RateLimitMiddleware(authLimiter, func(c *gin.Context) string {
+				return "password:" + c.GetString("user_id")
+			}), authHandler.ChangePassword)
 			protected.POST("/auth/logout", authHandler.Logout)
 			protected.POST("/auth/resend-verification", authHandler.ResendVerificationEmail)
 

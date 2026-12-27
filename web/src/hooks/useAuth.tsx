@@ -14,6 +14,8 @@ interface AuthContextType {
   register: (email: string, password: string, fullName: string) => Promise<void>
   logout: () => Promise<void>
   refreshAuth: () => Promise<void>
+  updateProfile: (fullName: string) => Promise<void>
+  changePassword: (current: string, next: string) => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
@@ -102,6 +104,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  const updateProfile = async (fullName: string) => {
+    const saved = await authApi.updateMe(fullName)
+    localStorage.setItem('user', JSON.stringify(saved))
+    setUser(saved)
+  }
+
+  // Every session ends with the old password; the answer holds a new one for this browser.
+  const changePassword = async (current: string, next: string) => {
+    const data = await authApi.changePassword(current, next)
+    localStorage.setItem('token', data.token)
+    localStorage.setItem('refresh_token', data.refresh_token)
+    setToken(data.token)
+  }
+
   const refreshAuth = async () => {
     const refreshToken = localStorage.getItem('refresh_token')
     if (!refreshToken) {
@@ -117,7 +133,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, token, isLoading, login, register, logout, refreshAuth }}>
+    <AuthContext.Provider value={{ user, token, isLoading, login, register, logout, refreshAuth, updateProfile, changePassword }}>
       {children}
     </AuthContext.Provider>
   )

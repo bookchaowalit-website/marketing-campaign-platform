@@ -65,6 +65,11 @@ func (r *refreshTokenRepository) Revoke(tokenHash string) error {
 	return err
 }
 
+func (r *refreshTokenRepository) RevokeAll(userID string) error {
+	_, err := r.db.Exec(`UPDATE refresh_tokens SET revoked = true, revoked_at = NOW() WHERE user_id = $1 AND NOT revoked`, userID)
+	return err
+}
+
 func (r *refreshTokenRepository) IsBlacklisted(tokenHash string) (bool, error) {
 	var count int
 	query := `SELECT COUNT(*) FROM token_blacklist WHERE token_hash = $1 AND expires_at > NOW()`

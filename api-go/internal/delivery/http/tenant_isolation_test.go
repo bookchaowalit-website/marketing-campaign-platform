@@ -43,6 +43,8 @@ type routeCase struct {
 
 var routeCases = map[string]routeCase{
 	"GET /api/v1/auth/me":                   {exempt: "returns the user named in the token"},
+	"PUT /api/v1/auth/me":                   {exempt: "changes the user named in the token"},
+	"POST /api/v1/auth/change-password":     {exempt: "changes the user named in the token"},
 	"POST /api/v1/auth/logout":              {exempt: "revokes the token it was called with"},
 	"POST /api/v1/auth/resend-verification": {exempt: "mails the user named in the token"},
 

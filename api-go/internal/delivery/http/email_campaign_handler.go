@@ -199,18 +199,17 @@ func (h *EmailCampaignHandler) TrackClick(c *gin.Context) {
 		return
 	}
 
-	metadata := map[string]string{
-		"url": redirectURL,
+	ok, err := h.emailCampaignService.LinkInCampaign(c.Request.Context(), sendID, redirectURL)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "The link could not be checked"})
+		return
 	}
-
-	if err := h.emailCampaignService.TrackEmailEvent(c.Request.Context(), sendID, "clicked", metadata); err != nil {
-		// Don't fail redirect even if tracking fails
-	}
-
-	if redirectURL != "" {
-		c.Redirect(http.StatusFound, redirectURL)
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Link not found"})
 		return
 	}
 
-	c.JSON(http.StatusBadRequest, gin.H{"error": "url is required"})
+	// A click that cannot be counted still reaches its page.
+	_ = h.emailCampaignService.TrackEmailEvent(c.Request.Context(), sendID, "clicked", map[string]string{"url": redirectURL})
+	c.Redirect(http.StatusFound, redirectURL)
 }

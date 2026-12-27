@@ -91,6 +91,16 @@ export const authApi = {
     await apiGo.post('/v1/auth/logout', { token, refresh_token });
   },
 
+  updateMe: async (full_name: string): Promise<User> => {
+    const response = await apiGo.put('/v1/auth/me', { full_name });
+    return response.data;
+  },
+
+  changePassword: async (current_password: string, new_password: string): Promise<AuthResponse> => {
+    const response = await apiGo.post('/v1/auth/change-password', { current_password, new_password });
+    return response.data;
+  },
+
   getMe: async (): Promise<User> => {
     const response = await apiGo.get('/v1/auth/me');
     return response.data;

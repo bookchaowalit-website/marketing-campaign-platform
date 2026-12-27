@@ -26,6 +26,8 @@ type RefreshTokenRepository interface {
 	Create(token *RefreshToken) error
 	GetByTokenHash(tokenHash string) (*RefreshToken, error)
 	Revoke(tokenHash string) error
+	// RevokeAll ends every session of a user.
+	RevokeAll(userID string) error
 	IsBlacklisted(tokenHash string) (bool, error)
 	Blacklist(token *TokenBlacklist) error
 	DeleteExpired() error

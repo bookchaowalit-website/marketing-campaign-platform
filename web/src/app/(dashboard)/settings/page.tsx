@@ -134,10 +134,28 @@ function SettingsCard({
 // ============================================================
 // Tab 1: Profile
 // ============================================================
-// The server has no route to change the profile, so it is shown, not edited.
+const serverMessage = (error: unknown, otherwise: string): string =>
+  (error as { response?: { data?: { error?: string } } })?.response?.data?.error || otherwise
+
 function ProfileTab() {
-  const { user } = useAuth()
-  const fullName = user?.full_name || ''
+  const { user, updateProfile } = useAuth()
+  const toast = useToast()
+  const [edited, setEdited] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const fullName = edited ?? (user?.full_name || '')
+
+  const handleSave = async () => {
+    setSaving(true)
+    try {
+      await updateProfile(fullName.trim())
+      setEdited(null)
+      toast.success('Profile saved')
+    } catch (error) {
+      toast.error(serverMessage(error, 'The profile could not be saved'))
+    } finally {
+      setSaving(false)
+    }
+  }
 
   const initials = fullName
     .split(' ')
@@ -156,7 +174,7 @@ function ProfileTab() {
         </Box>
         <Grid container spacing={3}>
           <Grid item xs={12}>
-            <TextField fullWidth label="Full Name" value={fullName} InputProps={{ readOnly: true }} />
+            <TextField fullWidth label="Full Name" value={fullName} onChange={(e) => setEdited(e.target.value)} inputProps={{ maxLength: 100 }} />
           </Grid>
           <Grid item xs={12} sm={6}>
             <TextField fullWidth label="Email" value={user?.email || ''} InputProps={{ readOnly: true }} />
@@ -171,6 +189,14 @@ function ProfileTab() {
             />
           </Grid>
         </Grid>
+        <Button
+          variant="contained"
+          sx={{ mt: 3 }}
+          onClick={handleSave}
+          disabled={saving || !fullName.trim() || fullName.trim() === user?.full_name}
+        >
+          {saving ? 'Saving...' : 'Save Changes'}
+        </Button>
       </SettingsCard>
     </Box>
   )
@@ -179,15 +205,63 @@ function ProfileTab() {
 // ============================================================
 // Tab 2: Security
 // ============================================================
-// The server has no route to change a password from here, no two-factor
-// setup and no session list, so this tab only points to the reset flow.
 function SecurityTab() {
+  const { changePassword } = useAuth()
+  const toast = useToast()
+  const [current, setCurrent] = useState('')
+  const [next, setNext] = useState('')
+  const [again, setAgain] = useState('')
+  const [saving, setSaving] = useState(false)
+  const strength = getPasswordStrength(next)
+  const differs = again !== '' && again !== next
+
+  const handleChange = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setSaving(true)
+    try {
+      await changePassword(current, next)
+      setCurrent('')
+      setNext('')
+      setAgain('')
+      toast.success('Password changed. Your other devices are signed out.')
+    } catch (error) {
+      toast.error(serverMessage(error, 'The password could not be changed'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
   return (
     <Box>
-      <SettingsCard title="Password" description="Change your password with the reset link sent to your email.">
-        <Button variant="outlined" component={Link} href="/forgot-password">
-          Reset password
-        </Button>
+      <SettingsCard title="Password" description="Changing it signs out your other devices.">
+        <Box component="form" onSubmit={handleChange} sx={{ display: 'flex', flexDirection: 'column', gap: 2, maxWidth: 480 }}>
+          <TextField label="Current password" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
+          <TextField
+            label="New password"
+            type="password"
+            autoComplete="new-password"
+            value={next}
+            onChange={(e) => setNext(e.target.value)}
+            helperText={next ? `Strength: ${strength.label}` : 'At least 8 characters'}
+          />
+          <TextField
+            label="New password again"
+            type="password"
+            autoComplete="new-password"
+            value={again}
+            onChange={(e) => setAgain(e.target.value)}
+            error={differs}
+            helperText={differs ? 'The two passwords differ' : ' '}
+          />
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>
+            <Button type="submit" variant="contained" disabled={saving || !current || next.length < 8 || again !== next}>
+              {saving ? 'Changing...' : 'Change password'}
+            </Button>
+            <Button component={Link} href="/forgot-password">
+              Forgot it?
+            </Button>
+          </Box>
+        </Box>
       </SettingsCard>
     </Box>
   )

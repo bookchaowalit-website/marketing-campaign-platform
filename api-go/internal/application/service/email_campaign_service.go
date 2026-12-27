@@ -1,6 +1,11 @@
 package service
 
 import (
+	"os"
+	"strings"
+	"regexp"
+	"net/url"
+	"html"
 	"context"
 	"database/sql"
 	"errors"
@@ -207,7 +212,7 @@ func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, orgID, cam
 				sub.email,
 				sub.firstName+" "+sub.lastName,
 				campaign.Subject,
-				campaign.HTMLContent,
+				s.tracked(campaign.HTMLContent, sendID, campaign.TrackingEnabled),
 				campaign.TextContent,
 			)
 		}
@@ -272,110 +277,85 @@ func (s *EmailCampaignService) TrackOrganizationEmailEvent(ctx context.Context, 
 	return s.TrackEmailEvent(ctx, sendID, eventType, metadata)
 }
 
+// trackedEvent says where an event is kept. A person counts once per campaign,
+// however often they open the mail or follow a link.
+type trackedEvent struct {
+	happened string // column of email_sends, set the first time
+	counter  string // column of email_campaigns
+	rate     string // column of email_campaigns, in percent of the mails sent
+}
+
+var trackedEvents = map[string]trackedEvent{
+	"delivered":    {"delivered_at", "delivered_count", ""},
+	"opened":       {"opened_at", "opened_count", "open_rate"},
+	"clicked":      {"clicked_at", "clicked_count", "click_rate"},
+	"bounced":      {"bounced_at", "bounced_count", "bounce_rate"},
+	"unsubscribed": {"unsubscribed_at", "unsubscribed_count", "unsubscribe_rate"},
+	"complained":   {"complained_at", "complained_count", ""},
+}
+
 // TrackEmailEvent tracks an email event (open, click, bounce, unsubscribe). The
 // tracking pixel and link are public, so the organization comes from the send
 // record and never from the request.
 func (s *EmailCampaignService) TrackEmailEvent(ctx context.Context, sendID string, eventType string, metadata map[string]string) error {
-	// Get the send record
-	var campaignID, subscriberID, currentStatus string
-	err := s.db.QueryRowContext(ctx, `
-		SELECT campaign_id, subscriber_id, status FROM email_sends WHERE id = $1
-	`, sendID).Scan(&campaignID, &subscriberID, &currentStatus)
+	event, known := trackedEvents[eventType]
+	if !known {
+		return fmt.Errorf("unknown event type: %s", eventType)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	// The lock makes two events of one mail wait for each other, so a person is counted once.
+	var campaignID, subscriberID, orgID, email string
+	var before bool
+	err = tx.QueryRowContext(ctx, `
+		SELECT s.campaign_id, s.subscriber_id, c.organization_id, p.email, s.`+event.happened+` IS NOT NULL
+		FROM email_sends s
+		JOIN email_campaigns c ON c.id = s.campaign_id
+		JOIN email_subscribers p ON p.id = s.subscriber_id AND p.organization_id = c.organization_id
+		WHERE s.id = $1
+		FOR UPDATE OF s
+	`, sendID).Scan(&campaignID, &subscriberID, &orgID, &email, &before)
 	if err != nil {
 		return fmt.Errorf("send record not found: %w", err)
 	}
 
-	// Get campaign and subscriber details
-	var orgID, email string
-	err = s.db.QueryRowContext(ctx, `
-		SELECT ec.organization_id, es.email
-		FROM email_campaigns ec
-		JOIN email_subscribers es ON es.id = $1 AND es.organization_id = ec.organization_id
-		WHERE ec.id = $2
-	`, subscriberID, campaignID).Scan(&orgID, &email)
-	if err != nil {
-		return fmt.Errorf("failed to get campaign/subscriber details: %w", err)
+	text := func(name string) sql.NullString { return sql.NullString{String: metadata[name], Valid: metadata[name] != ""} }
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO email_events (organization_id, campaign_id, subscriber_id, event_type, email, url, ip_address, user_agent, bounce_type, bounce_reason, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
+	`, orgID, campaignID, subscriberID, eventType, email, text("url"), text("ip_address"), text("user_agent"), text("bounce_type"), text("bounce_reason")); err != nil {
+		return fmt.Errorf("failed to create event: %w", err)
+	}
+	if before {
+		return tx.Commit()
 	}
 
-	var updateQuery string
-	var eventQuery string
-
-	switch eventType {
-	case "delivered":
-		updateQuery = `UPDATE email_sends SET status = 'delivered', delivered_at = NOW() WHERE id = $1`
-		eventQuery = `INSERT INTO email_events (organization_id, campaign_id, subscriber_id, event_type, email, created_at) VALUES ($1, $2, $3, 'delivered', $4, NOW())`
-
-	case "opened":
-		updateQuery = `UPDATE email_sends SET status = 'opened', opened_at = NOW() WHERE id = $1`
-		eventQuery = `INSERT INTO email_events (organization_id, campaign_id, subscriber_id, event_type, email, ip_address, user_agent, created_at) VALUES ($1, $2, $3, 'opened', $4, $5, $6, NOW())`
-		ip := metadata["ip_address"]
-		ua := metadata["user_agent"]
-		s.db.ExecContext(ctx, eventQuery, orgID, campaignID, subscriberID, email, ip, ua)
-
-	case "clicked":
-		updateQuery = `UPDATE email_sends SET status = 'clicked', clicked_at = NOW() WHERE id = $1`
-		eventQuery = `INSERT INTO email_events (organization_id, campaign_id, subscriber_id, event_type, email, url, created_at) VALUES ($1, $2, $3, 'clicked', $4, $5, NOW())`
-		url := metadata["url"]
-		s.db.ExecContext(ctx, eventQuery, orgID, campaignID, subscriberID, email, url)
-
-	case "bounced":
-		updateQuery = `UPDATE email_sends SET status = 'bounced', bounced_at = NOW(), bounce_type = $2, bounce_reason = $3 WHERE id = $1`
-		eventQuery = `INSERT INTO email_events (organization_id, campaign_id, subscriber_id, event_type, email, bounce_type, bounce_reason, created_at) VALUES ($1, $2, $3, 'bounced', $4, $5, $6, NOW())`
-		bounceType := metadata["bounce_type"]
-		bounceReason := metadata["bounce_reason"]
-		s.db.ExecContext(ctx, eventQuery, orgID, campaignID, subscriberID, email, bounceType, bounceReason)
-
-	case "unsubscribed":
-		updateQuery = `UPDATE email_sends SET status = 'unsubscribed', unsubscribed_at = NOW() WHERE id = $1`
-		eventQuery = `INSERT INTO email_events (organization_id, campaign_id, subscriber_id, event_type, email, created_at) VALUES ($1, $2, $3, 'unsubscribed', $4, NOW())`
-		// Also update subscriber status
-		s.db.ExecContext(ctx, `UPDATE email_subscribers SET status = 'unsubscribed', unsubscribed_at = NOW() WHERE id = $1`, subscriberID)
-
-	case "complained":
-		updateQuery = `UPDATE email_sends SET status = 'complained' WHERE id = $1`
-		eventQuery = `INSERT INTO email_events (organization_id, campaign_id, subscriber_id, event_type, email, created_at) VALUES ($1, $2, $3, 'complained', $4, NOW())`
-
-	default:
-		return fmt.Errorf("unknown event type: %s", eventType)
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE email_sends SET status = $2, `+event.happened+` = NOW(),
+			bounce_type = COALESCE($3, bounce_type), bounce_reason = COALESCE($4, bounce_reason)
+		WHERE id = $1
+	`, sendID, eventType, text("bounce_type"), text("bounce_reason")); err != nil {
+		return fmt.Errorf("failed to update send record: %w", err)
 	}
-
-	// For events that don't need extra metadata in update, execute directly
-	if eventType == "delivered" || eventType == "unsubscribed" || eventType == "complained" {
-		_, err = s.db.ExecContext(ctx, updateQuery, sendID)
-		if err != nil {
-			return fmt.Errorf("failed to update send record: %w", err)
-		}
-		_, err = s.db.ExecContext(ctx, eventQuery, orgID, campaignID, subscriberID, email)
-		if err != nil {
-			return fmt.Errorf("failed to create event: %w", err)
+	if eventType == "unsubscribed" {
+		if _, err := tx.ExecContext(ctx, `UPDATE email_subscribers SET status = 'unsubscribed', unsubscribed_at = NOW() WHERE id = $1`, subscriberID); err != nil {
+			return fmt.Errorf("failed to unsubscribe: %w", err)
 		}
 	}
-
-	// Update campaign counters
-	s.updateCampaignCounters(ctx, campaignID, eventType)
-
-	return nil
-}
-
-func (s *EmailCampaignService) updateCampaignCounters(ctx context.Context, campaignID string, eventType string) {
-	var query string
-	switch eventType {
-	case "delivered":
-		query = `UPDATE email_campaigns SET delivered_count = delivered_count + 1, updated_at = NOW() WHERE id = $1`
-	case "opened":
-		query = `UPDATE email_campaigns SET opened_count = opened_count + 1, updated_at = NOW() WHERE id = $1`
-	case "clicked":
-		query = `UPDATE email_campaigns SET clicked_count = clicked_count + 1, updated_at = NOW() WHERE id = $1`
-	case "bounced":
-		query = `UPDATE email_campaigns SET bounced_count = bounced_count + 1, updated_at = NOW() WHERE id = $1`
-	case "unsubscribed":
-		query = `UPDATE email_campaigns SET unsubscribed_count = unsubscribed_count + 1, updated_at = NOW() WHERE id = $1`
-	case "complained":
-		query = `UPDATE email_campaigns SET complained_count = complained_count + 1, updated_at = NOW() WHERE id = $1`
-	default:
-		return
+	rate := ""
+	if event.rate != "" {
+		rate = ", " + event.rate + " = LEAST(100, (COALESCE(" + event.counter + ", 0) + 1) * 100.0 / GREATEST(sent_count, 1))"
 	}
-	s.db.ExecContext(ctx, query, campaignID)
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE email_campaigns SET `+event.counter+` = COALESCE(`+event.counter+`, 0) + 1`+rate+`, updated_at = NOW() WHERE id = $1
+	`, campaignID); err != nil {
+		return fmt.Errorf("failed to update the campaign: %w", err)
+	}
+	return tx.Commit()
 }
 
 // ===========================
@@ -546,9 +526,13 @@ func (s *EmailCampaignService) CompleteABTest(ctx context.Context, orgID, testID
 		return nil, fmt.Errorf("failed to get campaign B stats: %w", err)
 	}
 
-	// A winner needs mail that reached people on both sides; without it there is nothing to compare.
+	// Without delivery reports from the provider, the mails sent are the base.
+	if deliveredA == 0 && deliveredB == 0 {
+		deliveredA, deliveredB = sentA, sentB
+	}
+	// A winner needs mail on both sides; without it there is nothing to compare.
 	if deliveredA == 0 || deliveredB == 0 {
-		return nil, errors.New("both campaigns need delivered emails before the test can be completed")
+		return nil, errors.New("both campaigns need sent emails before the test can be completed")
 	}
 	rateA, rateB := float64(openA)/float64(deliveredA), float64(openB)/float64(deliveredB)
 	if abTest.TestMetric == "click_rate" {
@@ -730,12 +714,56 @@ func (s *EmailCampaignService) SendABTestSample(ctx context.Context, orgID, test
 	return nil
 }
 
-// TrackPixelURL generates a tracking pixel URL for email opens
-func (s *EmailCampaignService) TrackPixelURL(sendID string) string {
-	return fmt.Sprintf("/api/v1/email/track/open?send_id=%s", sendID)
+// LinkInCampaign tells whether a send's own mail holds the link. The click route
+// is public and redirects, so any other address would lend our name to it.
+func (s *EmailCampaignService) LinkInCampaign(ctx context.Context, sendID, link string) (bool, error) {
+	parsed, err := url.Parse(link)
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
+		return false, nil
+	}
+	if _, err := uuid.Parse(sendID); err != nil {
+		return false, nil
+	}
+	var htmlContent, textContent string
+	err = s.db.QueryRowContext(ctx, `
+		SELECT COALESCE(ec.html_content, ''), COALESCE(ec.text_content, '')
+		FROM email_sends es JOIN email_campaigns ec ON ec.id = es.campaign_id WHERE es.id = $1
+	`, sendID).Scan(&htmlContent, &textContent)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	// A whole link, not the start of a longer one: https://shop.example must not allow https://shop.example.evil
+	for _, found := range campaignLink.FindAllString(html.UnescapeString(htmlContent)+"\n"+textContent, -1) {
+		if found == link || strings.TrimRight(found, ".,;:!?)") == link {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
-// TrackLinkURL generates a tracked link URL for email clicks
-func (s *EmailCampaignService) TrackLinkURL(sendID string, originalURL string) string {
-	return fmt.Sprintf("/api/v1/email/track/click?send_id=%s&url=%s", sendID, originalURL)
+var campaignLink = regexp.MustCompile(`https?://[^\s"'<>]+`)
+
+// tracked adds the pixel that reports an open and sends the links of a mail
+// through the click counter. FRONTEND_URL is where recipients reach the API.
+func (s *EmailCampaignService) tracked(content, sendID string, enabled bool) string {
+	base := strings.TrimRight(os.Getenv("FRONTEND_URL"), "/")
+	if !enabled || base == "" || content == "" {
+		return content
+	}
+	base += "/api/go/v1/email/track"
+	content = mailLink.ReplaceAllStringFunc(content, func(attribute string) string {
+		quote := attribute[len(attribute)-1:]
+		link := html.UnescapeString(attribute[strings.Index(attribute, quote)+1 : len(attribute)-1])
+		return "href=" + quote + html.EscapeString(base+"/click?send_id="+sendID+"&url="+url.QueryEscape(link)) + quote
+	})
+	pixel := `<img src="` + base + `/open?send_id=` + sendID + `" width="1" height="1" alt="">`
+	if end := strings.LastIndex(strings.ToLower(content), "</body>"); end >= 0 {
+		return content[:end] + pixel + content[end:]
+	}
+	return content + pixel
 }
+
+var mailLink = regexp.MustCompile(`(?i)href=(?:"https?://[^"]+"|'https?://[^']+')`)
