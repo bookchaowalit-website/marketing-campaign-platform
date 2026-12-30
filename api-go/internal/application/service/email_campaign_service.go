@@ -94,7 +94,7 @@ func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, orgID, cam
 	ctx = context.WithoutCancel(ctx)
 
 	// Send emails and create email_sends records
-	failedCount := 0
+	sentCount, failedCount := 0, 0
 
 	for _, sub := range subscribers {
 		// The person may have unsubscribed since the list was read, so the same
@@ -126,6 +126,8 @@ func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, orgID, cam
 			continue
 		}
 
+		sentCount++
+
 		// Update send record as sent
 		s.db.ExecContext(ctx, `
 			UPDATE email_sends SET status = 'sent', sent_at = NOW() WHERE id = $1
@@ -138,14 +140,16 @@ func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, orgID, cam
 		`, campaign.OrganizationID, campaignID, sub.id, sub.email)
 	}
 
-	// Update campaign status and stats. Mails of an earlier, interrupted try count too.
+	// Update campaign status and stats. Mails of an earlier, interrupted try count in
+	// sent_count. But when every mail that was left failed now, the campaign failed, so
+	// it can be tried again.
 	var status string
 	err = s.db.QueryRowContext(ctx, `
 		UPDATE email_campaigns c
-		SET status = CASE WHEN n.sent > 0 THEN 'sent' ELSE 'failed' END, sent_count = n.sent, sent_at = NOW(), updated_at = NOW()
+		SET status = CASE WHEN $2::int > 0 OR ($3::int = 0 AND n.sent > 0) THEN 'sent' ELSE 'failed' END, sent_count = n.sent, sent_at = NOW(), updated_at = NOW()
 		FROM (SELECT COUNT(*) AS sent FROM email_sends WHERE campaign_id = $1 AND sent_at IS NOT NULL) n
 		WHERE c.id = $1 RETURNING c.status
-	`, campaignID).Scan(&status)
+	`, campaignID, sentCount, failedCount).Scan(&status)
 	if err != nil {
 		return fmt.Errorf("failed to update campaign stats: %w", err)
 	}
@@ -694,7 +698,7 @@ func (s *EmailCampaignService) LinkInCampaign(ctx context.Context, sendID, link 
 	return false, nil
 }
 
-var campaignLink = regexp.MustCompile(`https?://[^\s"'<>]+`)
+var campaignLink = regexp.MustCompile(`(?i)https?://[^\s"'<>]+`)
 
 // tracked adds the pixel that reports an open and sends the links of a mail
 // through the click counter. FRONTEND_URL is where recipients reach the API.

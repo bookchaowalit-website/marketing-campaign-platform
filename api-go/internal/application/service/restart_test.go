@@ -2,9 +2,12 @@ package service
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 	"time"
+
+	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
 )
 
 func TestARestartWhileSendingLeavesNothingStuck(t *testing.T) {
@@ -90,5 +93,65 @@ func TestAnOldSpamComplaintStopsMail(t *testing.T) {
 	m.send()
 	if got := m.out.addresses(); got != "fine@example.test" {
 		t.Errorf("sent to %q", got)
+	}
+}
+
+// Rows from before approvals were never approved, and the database refuses to
+// call them sent. The start of the server must not fail on them.
+func TestARestartSettlesCampaignsFromBeforeApprovals(t *testing.T) {
+	ctx := context.Background()
+	m := newMailing(t)
+	m.kinds()
+	// Old rows: the database lets nothing become "sending" without an approval now.
+	for _, table := range []string{"email_campaigns", "sms_campaigns", "social_publish_posts"} {
+		m.exec(`ALTER TABLE ` + table + ` DISABLE TRIGGER guard_approval`)
+		status := "sending"
+		if table == "social_publish_posts" {
+			status = "publishing"
+		}
+		m.exec(`UPDATE ` + table + ` SET status = '` + status + `'`)
+		m.exec(`ALTER TABLE ` + table + ` ENABLE TRIGGER guard_approval`)
+	}
+	m.exec(`INSERT INTO sms_logs (campaign_id, phone, status) SELECT id, '+66000000000', 'sent' FROM sms_campaigns`)
+	m.exec(`INSERT INTO sms_logs (campaign_id, phone, status) SELECT id, '+66000000001', 'failed' FROM sms_campaigns`)
+
+	if err := RecoverAfterRestart(ctx, m.db); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.text(`SELECT status || ' ' || sent_count || ' ' || failed_count FROM sms_campaigns`); got != "cancelled 1 1" {
+		t.Errorf("the SMS campaign, of which one went out, says %q", got)
+	}
+	if got := m.state("email_campaigns", m.campaign); got != "failed" {
+		t.Errorf("the mail campaign is %s", got)
+	}
+	if got := m.text(`SELECT status FROM social_publish_posts`); got != "failed" {
+		t.Errorf("the post is %s", got)
+	}
+}
+
+func TestARetryInWhichEveryMailFailsCanBeTriedAgain(t *testing.T) {
+	m := newMailing(t)
+	got := m.add("got@example.test")
+	m.add("later@example.test")
+	m.exec(`INSERT INTO email_sends (campaign_id, subscriber_id, status, sent_at) VALUES ($1, $2, 'sent', NOW())`, m.campaign, got)
+	const state = `SELECT status || ' ' || sent_count FROM email_campaigns WHERE id = $1`
+
+	m.out.before = func(domain.CampaignMail) error { return errors.New("the provider is down") }
+	if err := m.trySend(); err == nil {
+		t.Error("a try in which nothing went out reported success")
+	}
+	if got := m.text(state, m.campaign); got != "failed 1" {
+		t.Errorf("after the failed try: %q", got)
+	}
+	m.out.before = nil
+	m.send()
+	if got := m.text(state, m.campaign); got != "sent 2" {
+		t.Errorf("after the good try: %q", got)
+	}
+	// Nothing is left to send, and nothing fails: the campaign is sent.
+	m.exec(`UPDATE email_campaigns SET status = 'failed' WHERE id = $1`, m.campaign)
+	m.send()
+	if got := m.text(state, m.campaign); got != "sent 2" {
+		t.Errorf("with nobody left: %q", got)
 	}
 }

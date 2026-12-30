@@ -21,10 +21,15 @@ func RecoverAfterRestart(ctx context.Context, db *sql.DB) error {
 			sent_count = (SELECT COUNT(*) FROM email_sends s WHERE s.campaign_id = c.id AND s.sent_at IS NOT NULL)
 		WHERE c.status = 'sending'`,
 		// A text message has no such check. Once one may have gone out, the campaign
-		// counts as sent, so nobody gets it twice.
+		// is finished, so nobody gets it twice: sent, or cancelled when it was never
+		// approved (a row from before approvals), which the database does not let be sent.
 		`UPDATE sms_campaigns c SET updated_at = NOW(),
 			sent_count = (SELECT COUNT(*) FROM sms_logs l WHERE l.campaign_id = c.id AND l.status = 'sent'),
-			status = CASE WHEN EXISTS (SELECT 1 FROM sms_logs l WHERE l.campaign_id = c.id AND l.status <> 'failed') THEN 'sent' ELSE 'failed' END
+			failed_count = (SELECT COUNT(*) FROM sms_logs l WHERE l.campaign_id = c.id AND l.status = 'failed'),
+			status = CASE
+				WHEN NOT EXISTS (SELECT 1 FROM sms_logs l WHERE l.campaign_id = c.id AND l.status <> 'failed') THEN 'failed'
+				WHEN c.approved_at IS NULL THEN 'cancelled'
+				ELSE 'sent' END
 		WHERE c.status = 'sending'`,
 		`UPDATE social_publish_posts SET status = 'failed', updated_at = NOW(),
 			error_msg = 'The server stopped while this was being published. Look at the platform before you try again.'
@@ -47,15 +52,20 @@ func (s *SocialPublishService) ResumeTimers(ctx context.Context) error {
 	`, time.Now().Add(-latestPost)); err != nil {
 		return err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT organization_id, id FROM social_publish_posts WHERE status = 'approved' AND scheduled_at IS NOT NULL`)
+	// One query for everything a timer needs, so no post can be left out without an error.
+	rows, err := s.db.QueryContext(ctx, `SELECT organization_id, id, scheduled_at FROM social_publish_posts WHERE status = 'approved' AND scheduled_at IS NOT NULL`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	var posts [][2]string
+	type planned struct {
+		organization, id string
+		at               time.Time
+	}
+	var posts []planned
 	for rows.Next() {
-		var post [2]string
-		if err := rows.Scan(&post[0], &post[1]); err != nil {
+		var post planned
+		if err := rows.Scan(&post.organization, &post.id, &post.at); err != nil {
 			return err
 		}
 		posts = append(posts, post)
@@ -64,7 +74,7 @@ func (s *SocialPublishService) ResumeTimers(ctx context.Context) error {
 		return err
 	}
 	for _, post := range posts {
-		s.StartTimer(ctx, post[0], post[1])
+		s.startTimerAt(post.organization, post.id, post.at)
 	}
 	log.Printf("%d planned posts wait for their time", len(posts))
 	return nil

@@ -119,10 +119,12 @@ test('a mail campaign goes out only after an approval, and an edit takes the app
   const mailId = (await (await answer).json()).id
   expect(mailId).toBeTruthy()
 
+  // The answer for "not approved", and not any 4xx: no mail provider is configured, which answers 400.
   const refusesToSend = async () => {
-    const { status } = await callApi(page, 'POST', `/api/go/v1/email/campaigns/${mailId}/send`)
-    expect(status).toBeGreaterThanOrEqual(400)
-    expect(status).toBeLessThan(500)
+    const headers = { Authorization: `Bearer ${(await session(page)).token}` }
+    const answer = await page.request.post(`/api/go/v1/email/campaigns/${mailId}/send`, { headers })
+    expect(answer.status()).toBe(409)
+    expect((await answer.json()).error).toContain('must be approved')
   }
   const row = page.getByRole('row', { name: mail })
   await expect(row).toContainText('Draft')

@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -331,10 +333,17 @@ func (s *SocialPublishService) StartTimer(ctx context.Context, orgID, postID str
 	err := s.db.QueryRowContext(ctx, `
 		SELECT scheduled_at FROM social_publish_posts WHERE id = $1 AND organization_id = $2 AND status = 'approved'
 	`, postID, orgID).Scan(&at)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		log.Printf("post %s has no timer; it is planned again at the next start: %v", postID, err)
+	}
 	if err != nil || at == nil || at.IsZero() {
 		return
 	}
-	s.scheduler.SchedulePost(postID, *at, func() {
+	s.startTimerAt(orgID, postID, *at)
+}
+
+func (s *SocialPublishService) startTimerAt(orgID, postID string, at time.Time) {
+	s.scheduler.SchedulePost(postID, at, func() {
 		// PublishPost checks the approval again: it may be gone by then.
 		_ = s.PublishPost(context.Background(), orgID, postID)
 	})

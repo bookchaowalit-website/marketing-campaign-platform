@@ -1,8 +1,11 @@
 package service
 
 import (
+	"context"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 func TestTrackedMail(t *testing.T) {
@@ -21,5 +24,19 @@ func TestTrackedMail(t *testing.T) {
 	}
 	if s.tracked(mail, "S1", false) != mail {
 		t.Error("tracking that is off must leave the mail alone")
+	}
+}
+
+// The mail wraps a link whatever the case of its scheme, so the click must accept it.
+func TestAClickOnAnUpperCaseLinkIsAccepted(t *testing.T) {
+	m := newMailing(t)
+	person := m.add("one@example.test")
+	campaign := m.newCampaign(`<a href="HTTPS://shop.example/Sale">Sale</a>`)
+	send := uuid.NewString()
+	m.exec(`INSERT INTO email_sends (id, campaign_id, subscriber_id, status) VALUES ($1, $2, $3, 'sent')`, send, campaign, person)
+	for link, want := range map[string]bool{"HTTPS://shop.example/Sale": true, "HTTPS://shop.example/Other": false} {
+		if got, err := m.campaigns.LinkInCampaign(context.Background(), send, link); err != nil || got != want {
+			t.Errorf("%s: %v %v", link, got, err)
+		}
 	}
 }
