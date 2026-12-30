@@ -1,6 +1,7 @@
 package http
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
@@ -47,10 +48,7 @@ type CreateSMSCampaignRequest struct {
 
 // ListSMSLists handles GET /api/v1/sms/lists
 func (h *SMSHandler) ListSMSLists(c *gin.Context) {
-	orgID := c.GetString("organization_id")
-	if orgID == "" {
-		orgID = "00000000-0000-0000-0000-000000000001"
-	}
+	orgID := organizationID(c)
 
 	lists, err := h.smsService.ListLists(c.Request.Context(), orgID)
 	if err != nil {
@@ -69,10 +67,7 @@ func (h *SMSHandler) CreateSMSList(c *gin.Context) {
 		return
 	}
 
-	orgID := c.GetString("organization_id")
-	if orgID == "" {
-		orgID = "00000000-0000-0000-0000-000000000001"
-	}
+	orgID := organizationID(c)
 
 	list := &domain.SMSList{
 		OrganizationID: orgID,
@@ -94,10 +89,7 @@ func (h *SMSHandler) CreateSMSList(c *gin.Context) {
 
 // ListSubscribers handles GET /api/v1/sms/subscribers
 func (h *SMSHandler) ListSubscribers(c *gin.Context) {
-	orgID := c.GetString("organization_id")
-	if orgID == "" {
-		orgID = "00000000-0000-0000-0000-000000000001"
-	}
+	orgID := organizationID(c)
 
 	status := c.Query("status")
 	limit := 50
@@ -125,10 +117,7 @@ func (h *SMSHandler) AddSubscriber(c *gin.Context) {
 		return
 	}
 
-	orgID := c.GetString("organization_id")
-	if orgID == "" {
-		orgID = "00000000-0000-0000-0000-000000000001"
-	}
+	orgID := organizationID(c)
 
 	subscriber := &domain.SMSSubscriber{
 		OrganizationID: orgID,
@@ -141,7 +130,7 @@ func (h *SMSHandler) AddSubscriber(c *gin.Context) {
 	}
 
 	if err := h.smsService.AddSubscriber(c.Request.Context(), subscriber); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "SMS list not found")
 		return
 	}
 
@@ -154,10 +143,7 @@ func (h *SMSHandler) AddSubscriber(c *gin.Context) {
 
 // ListCampaigns handles GET /api/v1/sms/campaigns
 func (h *SMSHandler) ListCampaigns(c *gin.Context) {
-	orgID := c.GetString("organization_id")
-	if orgID == "" {
-		orgID = "00000000-0000-0000-0000-000000000001"
-	}
+	orgID := organizationID(c)
 
 	status := c.Query("status")
 	limit := 50
@@ -185,10 +171,7 @@ func (h *SMSHandler) CreateCampaign(c *gin.Context) {
 		return
 	}
 
-	orgID := c.GetString("organization_id")
-	if orgID == "" {
-		orgID = "00000000-0000-0000-0000-000000000001"
-	}
+	orgID := organizationID(c)
 
 	campaign := &domain.SMSCampaign{
 		OrganizationID:  orgID,
@@ -207,7 +190,7 @@ func (h *SMSHandler) CreateCampaign(c *gin.Context) {
 	}
 
 	if err := h.smsService.CreateCampaign(c.Request.Context(), campaign); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "SMS list not found")
 		return
 	}
 
@@ -218,7 +201,11 @@ func (h *SMSHandler) CreateCampaign(c *gin.Context) {
 func (h *SMSHandler) SendCampaign(c *gin.Context) {
 	id := c.Param("id")
 
-	if err := h.smsService.SendCampaign(c.Request.Context(), id); err != nil {
+	if err := h.smsService.SendCampaign(c.Request.Context(), organizationID(c), id); err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Campaign not found"})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}

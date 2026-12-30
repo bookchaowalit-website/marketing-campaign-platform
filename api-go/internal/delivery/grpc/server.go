@@ -2,12 +2,16 @@ package grpc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	pb "github.com/bookmarketing/marketing-saas/api-go/pkg/grpc"
 	"github.com/bookmarketing/marketing-saas/api-go/internal/application/service"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/reflection"
+	"google.golang.org/grpc/status"
 	"net"
 )
 
@@ -16,13 +20,15 @@ type GRPCServer struct {
 	pb.UnimplementedCampaignServiceServer
 	pb.UnimplementedABTestServiceServer
 	pb.UnimplementedAnalyticsServiceServer
+	authService      *service.AuthService
 	campaignService  *service.CampaignService
 	dashboardService *service.DashboardService
 }
 
 // NewGRPCServer creates a new gRPC server
-func NewGRPCServer(campaignService *service.CampaignService, dashboardService *service.DashboardService) *GRPCServer {
+func NewGRPCServer(authService *service.AuthService, campaignService *service.CampaignService, dashboardService *service.DashboardService) *GRPCServer {
 	return &GRPCServer{
+		authService:      authService,
 		campaignService:  campaignService,
 		dashboardService: dashboardService,
 	}
@@ -35,21 +41,32 @@ func (s *GRPCServer) Start(port string) error {
 		return fmt.Errorf("failed to listen: %v", err)
 	}
 
-	grpcServer := grpc.NewServer()
-	
+	fmt.Printf("gRPC server started on port %s\n", port)
+	return s.newServer().Serve(lis)
+}
+
+// newServer registers the services behind the authentication interceptors.
+func (s *GRPCServer) newServer() *grpc.Server {
+	grpcServer := grpc.NewServer(
+		grpc.UnaryInterceptor(s.authenticateUnary),
+		grpc.StreamInterceptor(s.authenticateStream),
+	)
+
 	pb.RegisterCampaignServiceServer(grpcServer, s)
 	pb.RegisterABTestServiceServer(grpcServer, s)
 	pb.RegisterAnalyticsServiceServer(grpcServer, s)
 	
 	reflection.Register(grpcServer)
 
-	fmt.Printf("gRPC server started on port %s\n", port)
-	return grpcServer.Serve(lis)
+	return grpcServer
 }
 
 // GetCampaign implements CampaignService.GetCampaign
 func (s *GRPCServer) GetCampaign(ctx context.Context, req *pb.GetCampaignRequest) (*pb.CampaignResponse, error) {
-	campaign, err := s.campaignService.GetCampaign(ctx, req.Id)
+	campaign, err := s.campaignService.GetCampaign(ctx, organizationID(ctx), req.Id)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil, status.Error(codes.NotFound, "campaign not found")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +76,7 @@ func (s *GRPCServer) GetCampaign(ctx context.Context, req *pb.GetCampaignRequest
 
 // ListCampaigns implements CampaignService.ListCampaigns
 func (s *GRPCServer) ListCampaigns(ctx context.Context, req *pb.ListCampaignsRequest) (*pb.ListCampaignsResponse, error) {
-	campaigns, err := s.campaignService.GetAllCampaigns(ctx, "", int(req.Limit), int(req.Offset))
+	campaigns, err := s.campaignService.GetAllCampaigns(ctx, organizationID(ctx), int(req.Limit), int(req.Offset))
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +105,7 @@ func (s *GRPCServer) UpdateCampaign(ctx context.Context, req *pb.UpdateCampaignR
 
 // DeleteCampaign implements CampaignService.DeleteCampaign
 func (s *GRPCServer) DeleteCampaign(ctx context.Context, req *pb.DeleteCampaignRequest) (*pb.DeleteResponse, error) {
-	err := s.campaignService.DeleteCampaign(ctx, req.Id)
+	err := s.campaignService.DeleteCampaign(ctx, organizationID(ctx), req.Id)
 	if err != nil {
 		return &pb.DeleteResponse{Success: false, Message: err.Error()}, nil
 	}
@@ -97,7 +114,7 @@ func (s *GRPCServer) DeleteCampaign(ctx context.Context, req *pb.DeleteCampaignR
 
 // PauseCampaign implements CampaignService.PauseCampaign
 func (s *GRPCServer) PauseCampaign(ctx context.Context, req *pb.PauseCampaignRequest) (*pb.OperationResponse, error) {
-	err := s.campaignService.PauseCampaign(ctx, req.Id)
+	err := s.campaignService.PauseCampaign(ctx, organizationID(ctx), req.Id)
 	if err != nil {
 		return &pb.OperationResponse{Success: false, Message: err.Error()}, nil
 	}
@@ -106,7 +123,7 @@ func (s *GRPCServer) PauseCampaign(ctx context.Context, req *pb.PauseCampaignReq
 
 // ActivateCampaign implements CampaignService.ActivateCampaign
 func (s *GRPCServer) ActivateCampaign(ctx context.Context, req *pb.ActivateCampaignRequest) (*pb.OperationResponse, error) {
-	err := s.campaignService.ActivateCampaign(ctx, req.Id)
+	err := s.campaignService.ActivateCampaign(ctx, organizationID(ctx), req.Id)
 	if err != nil {
 		return &pb.OperationResponse{Success: false, Message: err.Error()}, nil
 	}
@@ -115,7 +132,7 @@ func (s *GRPCServer) ActivateCampaign(ctx context.Context, req *pb.ActivateCampa
 
 // GetDashboard implements AnalyticsService.GetDashboard
 func (s *GRPCServer) GetDashboard(ctx context.Context, req *pb.GetDashboardRequest) (*pb.DashboardResponse, error) {
-	dashboard, err := s.dashboardService.GetOverview(ctx, "")
+	dashboard, err := s.dashboardService.GetOverview(ctx, organizationID(ctx))
 	if err != nil {
 		return nil, err
 	}

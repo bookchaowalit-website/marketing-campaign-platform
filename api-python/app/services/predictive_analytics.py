@@ -1,5 +1,5 @@
 from typing import Dict, Any, List
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import random
 
 
@@ -10,7 +10,7 @@ class PredictiveAnalytics:
         """Forecast future performance using ML models"""
         # Mock forecasting - in production, this would use actual ML models
         forecast_data = []
-        base_date = datetime.utcnow()
+        base_date = datetime.now(timezone.utc)
         
         # Base metrics
         base_visitors = 5000
@@ -43,7 +43,7 @@ class PredictiveAnalytics:
         
         return {
             "forecast_period_days": days,
-            "generated_at": datetime.utcnow().isoformat(),
+            "generated_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
             "summary": {
                 "avg_daily_visitors": int(avg_visitors),
                 "avg_daily_conversions": int(avg_conversions),
@@ -88,7 +88,7 @@ class PredictiveAnalytics:
             "risk_score": round(risk_score, 2),
             "risk_level": risk_level,
             "recommendations": recommendations,
-            "predicted_churn_date": (datetime.utcnow() + timedelta(days=random.randint(30, 90))).strftime("%Y-%m-%d"),
+            "predicted_churn_date": (datetime.now(timezone.utc) + timedelta(days=random.randint(30, 90))).strftime("%Y-%m-%d"),
         }
     
     def optimize_budget_allocation(self, total_budget: float, channels: List[str]) -> Dict[str, Any]:

@@ -25,7 +25,7 @@ Base path ของ Go คือ `/api/v1` (ผ่าน web เป็น `/api/
 | api-go | `/budget`, `/calendar`, `/approval` | JWT | periods, allocations, transactions, alerts; events, views; workflows, requests, `POST requests/:id/respond` |
 | api-go | `/ads` | JWT + admin | `POST platforms/connect`, `GET platforms`, `GET/POST campaigns`, `GET campaigns/:id`, `POST campaigns/:id/sync, pause, activate` |
 | api-go | `/sms` | JWT + admin | `GET/POST lists, subscribers, campaigns`, `POST campaigns/:id/send` |
-| api-go gRPC | `:GRPC_PORT` (default 9090) | none, insecure, reflection | `CampaignService` 7 RPC, `AnalyticsService` 3 RPC, `ABTestService` Unimplemented |
+| api-go gRPC | `:GRPC_PORT` (default 9090) | Bearer JWT + org จาก membership; plaintext, reflection | `CampaignService` 7 RPC, `AnalyticsService` 3 RPC, `ABTestService` Unimplemented |
 | api-python | `/health`, `/` | none | status, name and docs link (`/docs` Swagger default ของ FastAPI) |
 | api-python | `/api/v1/competitors` | JWT | list, get, create, update, delete, `/{id}/analyze`, `/market/overview` |
 | api-python | `/api/v1/seo` | JWT | `sources, metrics, keywords, backlinks, rankings, audit, competitors/compare`, `POST track` |
@@ -78,22 +78,23 @@ sequenceDiagram
   actor A as Admin browser
   participant G as api-go integrations
   participant P as Shopee or TikTok
-  A->>G: GET /api/v1/integrations/oauth/shopee?state=..., Bearer admin
-  G-->>A: auth URL, state default random-state if empty
+  A->>G: GET /api/v1/integrations/oauth/tiktok, Bearer admin
+  G-->>A: auth URL with a signed state (user, organization, platform, 10 minutes)
   A->>P: authorize
   P-->>A: redirect with code and state
-  A->>G: GET /api/v1/integrations/oauth/shopee/callback?code=..., Bearer admin
+  A->>G: GET /api/v1/integrations/oauth/tiktok/callback?code=...&state=..., Bearer admin
+  G->>G: check state, 400 if it is not this user's
   G->>P: exchange code for tokens
-  G->>G: save external_affiliate_accounts, org = defaultOrganizationID
+  G->>G: save external_affiliate_accounts, org = caller's organization
   G-->>A: JSON account_id, platform, state echoed back
 ```
 
 Sources: `api-go/internal/delivery/http/external_affiliate_handler.go` (`GetOAuthURL`, `HandleOAuthCallback`), `api-go/internal/application/service/external_affiliate_service.go`, `shopee_integration.go`, `tiktok_integration.go`
 
-ข้อสังเกต: `state` ไม่ถูกตรวจ (แค่ echo กลับ) และ callback อยู่ใต้ admin JWT: redirect ตรงจาก provider ไม่มี `Authorization` header จึงต้องมีหน้า frontend รับ code แล้วเรียกต่อ ซึ่งไม่พบใน `web/src`
+ข้อสังเกต: `state` ออกโดยเซิร์ฟเวอร์และตรวจก่อนแลก code ทุกทาง (`oauth_state.go`; รวม `POST integrations/connect` ที่ส่ง `authorization_code` และ `POST social-pub/connect`) ส่วน callback อยู่ใต้ admin JWT: redirect ตรงจาก provider ไม่มี `Authorization` header จึงต้องมีหน้า frontend รับ code แล้วเรียกต่อ ซึ่งไม่พบใน `web/src`
 
 ## Open questions
 
 - ต้องการ webhook ขาเข้า (Twilio delivery, SendGrid events) หรือไม่
 - Callback URL ของ provider จะชี้ไปที่ web route ใด (ตอนนี้ X/LinkedIn hard-code `http://localhost:3000/settings/social/callback`)
-- ควรปิด gRPC reflection และเพิ่ม auth บน gRPC เมื่อ deploy หรือไม่
+- ควรปิด gRPC reflection และเพิ่ม TLS บน gRPC เมื่อ deploy หรือไม่

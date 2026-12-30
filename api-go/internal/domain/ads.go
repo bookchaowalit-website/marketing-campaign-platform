@@ -135,21 +135,21 @@ type AdPerformanceDaily struct {
 
 type AdPlatformRepository interface {
 	Create(p *AdPlatform) error
-	GetByID(id string) (*AdPlatform, error)
+	GetByID(orgID, id string) (*AdPlatform, error)
 	ListByOrg(orgID string) ([]*AdPlatform, error)
 	Update(p *AdPlatform) error
-	Delete(id string) error
-	UpdateSyncStatus(id string, status string, errMsg string) error
+	Delete(orgID, id string) error
+	UpdateSyncStatus(orgID, id string, status string, errMsg string) error
 }
 
 type AdCampaignRepository interface {
 	Create(c *AdCampaign) error
-	GetByID(id string) (*AdCampaign, error)
+	GetByID(orgID, id string) (*AdCampaign, error)
 	ListByOrg(orgID, status string, limit, offset int) ([]*AdCampaign, int, error)
-	ListByPlatform(platformID string) ([]*AdCampaign, error)
+	ListByPlatform(orgID, platformID string) ([]*AdCampaign, error)
 	Update(c *AdCampaign) error
-	Delete(id string) error
-	UpdateStatus(id, status string) error
+	Delete(orgID, id string) error
+	UpdateStatus(orgID, id, status string) error
 }
 
 type AdGroupRepository interface {

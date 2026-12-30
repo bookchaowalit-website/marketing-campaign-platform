@@ -37,8 +37,8 @@ func (s *BudgetService) CreatePeriod(ctx context.Context, period *domain.BudgetP
 }
 
 // GetPeriod retrieves a budget period by ID
-func (s *BudgetService) GetPeriod(ctx context.Context, id string) (*domain.BudgetPeriod, error) {
-	return s.periodRepo.GetByID(ctx, id)
+func (s *BudgetService) GetPeriod(ctx context.Context, organizationID, id string) (*domain.BudgetPeriod, error) {
+	return s.periodRepo.GetByID(ctx, organizationID, id)
 }
 
 // ListPeriods retrieves all budget periods for an organization
@@ -52,51 +52,56 @@ func (s *BudgetService) UpdatePeriod(ctx context.Context, period *domain.BudgetP
 }
 
 // DeletePeriod deletes a budget period
-func (s *BudgetService) DeletePeriod(ctx context.Context, id string) error {
-	return s.periodRepo.Delete(ctx, id)
+func (s *BudgetService) DeletePeriod(ctx context.Context, organizationID, id string) error {
+	return s.periodRepo.Delete(ctx, organizationID, id)
 }
 
 // CreateAllocation adds a budget allocation to a period
-func (s *BudgetService) CreateAllocation(ctx context.Context, alloc *domain.BudgetAllocation) error {
-	return s.allocRepo.Create(ctx, alloc)
+func (s *BudgetService) CreateAllocation(ctx context.Context, organizationID string, alloc *domain.BudgetAllocation) error {
+	return s.allocRepo.Create(ctx, organizationID, alloc)
 }
 
 // ListAllocations retrieves all allocations for a period
-func (s *BudgetService) ListAllocations(ctx context.Context, periodID string) ([]*domain.BudgetAllocation, error) {
-	return s.allocRepo.GetByPeriod(ctx, periodID)
+func (s *BudgetService) ListAllocations(ctx context.Context, organizationID, periodID string) ([]*domain.BudgetAllocation, error) {
+	return s.allocRepo.GetByPeriod(ctx, organizationID, periodID)
 }
 
 // GetAllocation retrieves a single allocation by ID
-func (s *BudgetService) GetAllocation(ctx context.Context, id string) (*domain.BudgetAllocation, error) {
-	return s.allocRepo.GetByID(ctx, id)
+func (s *BudgetService) GetAllocation(ctx context.Context, organizationID, id string) (*domain.BudgetAllocation, error) {
+	return s.allocRepo.GetByID(ctx, organizationID, id)
 }
 
 // UpdateAllocation updates a budget allocation
-func (s *BudgetService) UpdateAllocation(ctx context.Context, alloc *domain.BudgetAllocation) error {
-	return s.allocRepo.Update(ctx, alloc)
+func (s *BudgetService) UpdateAllocation(ctx context.Context, organizationID string, alloc *domain.BudgetAllocation) error {
+	return s.allocRepo.Update(ctx, organizationID, alloc)
 }
 
 // DeleteAllocation deletes a budget allocation
-func (s *BudgetService) DeleteAllocation(ctx context.Context, id string) error {
-	return s.allocRepo.Delete(ctx, id)
+func (s *BudgetService) DeleteAllocation(ctx context.Context, organizationID, id string) error {
+	return s.allocRepo.Delete(ctx, organizationID, id)
 }
 
 // RecordTransaction records a spend transaction and updates allocation spent amount
 func (s *BudgetService) RecordTransaction(ctx context.Context, txn *domain.BudgetTransaction) error {
+	// The allocation must belong to the organization before anything is written
+	var alloc *domain.BudgetAllocation
+	if txn.AllocationID != nil {
+		var err error
+		alloc, err = s.allocRepo.GetByID(ctx, txn.OrganizationID, *txn.AllocationID)
+		if err != nil {
+			return fmt.Errorf("failed to get allocation: %w", err)
+		}
+	}
+
 	// Create the transaction
 	if err := s.txnRepo.Create(ctx, txn); err != nil {
 		return err
 	}
 
 	// If the transaction is linked to an allocation, update the allocation's spent_amount
-	if txn.AllocationID != nil {
-		alloc, err := s.allocRepo.GetByID(ctx, *txn.AllocationID)
-		if err != nil {
-			return fmt.Errorf("failed to get allocation: %w", err)
-		}
-
+	if alloc != nil {
 		alloc.SpentAmount += txn.Amount
-		if err := s.allocRepo.Update(ctx, alloc); err != nil {
+		if err := s.allocRepo.Update(ctx, txn.OrganizationID, alloc); err != nil {
 			return fmt.Errorf("failed to update allocation spent amount: %w", err)
 		}
 	}
@@ -119,7 +124,7 @@ func (s *BudgetService) CheckAlerts(ctx context.Context, organizationID string) 
 		}
 
 		// Get the period to check spending
-		period, err := s.periodRepo.GetByID(ctx, alert.PeriodID)
+		period, err := s.periodRepo.GetByID(ctx, organizationID, alert.PeriodID)
 		if err != nil {
 			continue
 		}
@@ -135,7 +140,7 @@ func (s *BudgetService) CheckAlerts(ctx context.Context, organizationID string) 
 
 		if shouldTrigger {
 			now := time.Now()
-			if err := s.alertRepo.MarkTriggered(ctx, alert.ID, now); err != nil {
+			if err := s.alertRepo.MarkTriggered(ctx, organizationID, alert.ID, now); err != nil {
 				continue
 			}
 			alert.Triggered = true

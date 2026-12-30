@@ -1,6 +1,7 @@
 package http
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -47,7 +48,7 @@ func (h *ApprovalHandler) CreateWorkflow(c *gin.Context) {
 
 	workflow := &domain.ApprovalWorkflow{
 		ID:                    uuid.New().String(),
-		OrganizationID:        defaultOrganizationID,
+		OrganizationID:        organizationID(c),
 		Name:                  req.Name,
 		Description:           req.Description,
 		TriggerType:           req.TriggerType,
@@ -84,7 +85,7 @@ func (h *ApprovalHandler) ListWorkflows(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
 
-	workflows, err := h.service.ListWorkflows(c.Request.Context(), defaultOrganizationID, limit, offset)
+	workflows, err := h.service.ListWorkflows(c.Request.Context(), organizationID(c), limit, offset)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -121,7 +122,7 @@ func (h *ApprovalHandler) CreateRequest(c *gin.Context) {
 
 	request := &domain.ApprovalRequest{
 		ID:             uuid.New().String(),
-		OrganizationID: defaultOrganizationID,
+		OrganizationID: organizationID(c),
 		WorkflowID:     req.WorkflowID,
 		EntityType:     req.EntityType,
 		EntityID:       req.EntityID,
@@ -150,7 +151,7 @@ func (h *ApprovalHandler) CreateRequest(c *gin.Context) {
 	}
 
 	if err := h.service.CreateRequest(c.Request.Context(), request); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "Approval workflow not found")
 		return
 	}
 
@@ -182,7 +183,7 @@ func (h *ApprovalHandler) ListRequests(c *gin.Context) {
 	status := c.Query("status")
 	entityType := c.Query("entity_type")
 
-	requests, err := h.service.ListRequests(c.Request.Context(), defaultOrganizationID, status, entityType, limit, offset)
+	requests, err := h.service.ListRequests(c.Request.Context(), organizationID(c), status, entityType, limit, offset)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -223,9 +224,9 @@ func (h *ApprovalHandler) ListRequests(c *gin.Context) {
 func (h *ApprovalHandler) GetRequest(c *gin.Context) {
 	id := c.Param("id")
 
-	request, responses, err := h.service.GetRequest(c.Request.Context(), id)
+	request, responses, err := h.service.GetRequest(c.Request.Context(), organizationID(c), id)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Approval request not found"})
+		respondError(c, err, "Approval request not found")
 		return
 	}
 
@@ -292,7 +293,11 @@ func (h *ApprovalHandler) Respond(c *gin.Context) {
 		return
 	}
 
-	updatedRequest, err := h.service.Respond(c.Request.Context(), id, approverID, req.Action, req.Comments)
+	updatedRequest, err := h.service.Respond(c.Request.Context(), organizationID(c), id, approverID, req.Action, req.Comments)
+	if errors.Is(err, domain.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Approval request not found"})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return

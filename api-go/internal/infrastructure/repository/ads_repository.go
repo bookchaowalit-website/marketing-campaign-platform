@@ -1,11 +1,13 @@
 package repository
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/infrastructure/tenant"
 	"github.com/google/uuid"
 )
 
@@ -33,25 +35,25 @@ func (r *adPlatformRepository) Create(p *domain.AdPlatform) error {
 	return err
 }
 
-func (r *adPlatformRepository) GetByID(id string) (*domain.AdPlatform, error) {
+func (r *adPlatformRepository) GetByID(orgID, id string) (*domain.AdPlatform, error) {
 	query := `
-		SELECT id, org_id, platform, account_id, status, connected_at, last_sync_at, error_message, created_at, updated_at
-		FROM ad_platforms WHERE id = $1
+		SELECT id, org_id, platform, account_id, status, connected_at, last_sync_at, COALESCE(error_message, ''), created_at, updated_at
+		FROM ad_platforms WHERE id = $1 AND org_id = $2
 	`
 	p := &domain.AdPlatform{}
-	err := r.db.QueryRow(query, id).Scan(
+	err := r.db.QueryRow(query, id, orgID).Scan(
 		&p.ID, &p.OrganizationID, &p.Platform, &p.AccountID, &p.Status,
 		&p.ConnectedAt, &p.LastSyncAt, &p.ErrorMessage, &p.CreatedAt, &p.UpdatedAt,
 	)
 	if err != nil {
-		return nil, err
+		return nil, tenant.NotFound(err)
 	}
 	return p, nil
 }
 
 func (r *adPlatformRepository) ListByOrg(orgID string) ([]*domain.AdPlatform, error) {
 	query := `
-		SELECT id, org_id, platform, account_id, status, connected_at, last_sync_at, error_message, created_at, updated_at
+		SELECT id, org_id, platform, account_id, status, connected_at, last_sync_at, COALESCE(error_message, ''), created_at, updated_at
 		FROM ad_platforms WHERE org_id = $1 ORDER BY created_at DESC
 	`
 	rows, err := r.db.Query(query, orgID)
@@ -77,25 +79,24 @@ func (r *adPlatformRepository) ListByOrg(orgID string) ([]*domain.AdPlatform, er
 
 func (r *adPlatformRepository) Update(p *domain.AdPlatform) error {
 	query := `
-		UPDATE ad_platforms SET platform=$1, account_id=$2, status=$3, updated_at=$4 WHERE id=$5
+		UPDATE ad_platforms SET platform=$1, account_id=$2, status=$3, updated_at=$4 WHERE id=$5 AND org_id=$6
 	`
 	p.UpdatedAt = time.Now()
-	_, err := r.db.Exec(query, p.Platform, p.AccountID, p.Status, p.UpdatedAt, p.ID)
-	return err
+	result, err := r.db.Exec(query, p.Platform, p.AccountID, p.Status, p.UpdatedAt, p.ID, p.OrganizationID)
+	return tenant.Affected(result, err)
 }
 
-func (r *adPlatformRepository) Delete(id string) error {
-	_, err := r.db.Exec(`DELETE FROM ad_platforms WHERE id = $1`, id)
-	return err
+func (r *adPlatformRepository) Delete(orgID, id string) error {
+	return tenant.Affected(r.db.Exec(`DELETE FROM ad_platforms WHERE id = $1 AND org_id = $2`, id, orgID))
 }
 
-func (r *adPlatformRepository) UpdateSyncStatus(id string, status string, errMsg string) error {
+func (r *adPlatformRepository) UpdateSyncStatus(orgID, id string, status string, errMsg string) error {
 	now := time.Now()
 	query := `
-		UPDATE ad_platforms SET status=$1, error_message=$2, last_sync_at=$3, updated_at=$4 WHERE id=$5
+		UPDATE ad_platforms SET status=$1, error_message=$2, last_sync_at=$3, updated_at=$4 WHERE id=$5 AND org_id=$6
 	`
-	_, err := r.db.Exec(query, status, errMsg, now, now, id)
-	return err
+	result, err := r.db.Exec(query, status, errMsg, now, now, id, orgID)
+	return tenant.Affected(result, err)
 }
 
 // ===========================
@@ -111,6 +112,16 @@ func NewAdCampaignRepository(db *sql.DB) domain.AdCampaignRepository {
 }
 
 func (r *adCampaignRepository) Create(c *domain.AdCampaign) error {
+	ctx := context.Background()
+	if err := tenant.RequireOwned(ctx, r.db, tenant.AdPlatforms, c.OrganizationID, c.PlatformID); err != nil {
+		return err
+	}
+	if c.UnifiedCampaignID != nil {
+		if err := tenant.RequireOwned(ctx, r.db, tenant.UnifiedCampaigns, c.OrganizationID, *c.UnifiedCampaignID); err != nil {
+			return err
+		}
+	}
+
 	query := `
 		INSERT INTO ad_campaigns (id, org_id, unified_campaign_id, platform_id, platform_campaign_id, name, status,
 			budget, spent, impressions, clicks, conversions, cpc, cpm, ctr, start_date, end_date, targeting)
@@ -132,22 +143,22 @@ func (r *adCampaignRepository) Create(c *domain.AdCampaign) error {
 	return err
 }
 
-func (r *adCampaignRepository) GetByID(id string) (*domain.AdCampaign, error) {
+func (r *adCampaignRepository) GetByID(orgID, id string) (*domain.AdCampaign, error) {
 	query := `
 		SELECT id, org_id, unified_campaign_id, platform_id, platform_campaign_id, name, status,
 			budget, spent, impressions, clicks, conversions, cpc, cpm, ctr, start_date, end_date,
 			targeting, created_at, updated_at
-		FROM ad_campaigns WHERE id = $1
+		FROM ad_campaigns WHERE id = $1 AND org_id = $2
 	`
 	c := &domain.AdCampaign{}
 	var targetingRaw []byte
-	err := r.db.QueryRow(query, id).Scan(
+	err := r.db.QueryRow(query, id, orgID).Scan(
 		&c.ID, &c.OrganizationID, &c.UnifiedCampaignID, &c.PlatformID, &c.PlatformCampaignID,
 		&c.Name, &c.Status, &c.Budget, &c.Spent, &c.Impressions, &c.Clicks, &c.Conversions,
 		&c.CPC, &c.CPM, &c.CTR, &c.StartDate, &c.EndDate, &targetingRaw, &c.CreatedAt, &c.UpdatedAt,
 	)
 	if err != nil {
-		return nil, err
+		return nil, tenant.NotFound(err)
 	}
 	if len(targetingRaw) > 0 {
 		json.Unmarshal(targetingRaw, &c.Targeting)
@@ -177,9 +188,7 @@ func (r *adCampaignRepository) ListByOrg(orgID, status string, limit, offset int
 			created_at, updated_at
 		FROM ad_campaigns WHERE org_id = $1`
 	if status != "" {
-		query += ` AND status = $` + itoa(argIdx)
-		args = append(args, status)
-		argIdx++
+		query += ` AND status = $2`
 	}
 	query += ` ORDER BY created_at DESC LIMIT $` + itoa(argIdx) + ` OFFSET $` + itoa(argIdx+1)
 	args = append(args, limit, offset)
@@ -206,14 +215,14 @@ func (r *adCampaignRepository) ListByOrg(orgID, status string, limit, offset int
 	return campaigns, total, nil
 }
 
-func (r *adCampaignRepository) ListByPlatform(platformID string) ([]*domain.AdCampaign, error) {
+func (r *adCampaignRepository) ListByPlatform(orgID, platformID string) ([]*domain.AdCampaign, error) {
 	query := `
 		SELECT id, org_id, unified_campaign_id, platform_id, platform_campaign_id, name, status,
 			budget, spent, impressions, clicks, conversions, cpc, cpm, ctr, start_date, end_date,
 			created_at, updated_at
-		FROM ad_campaigns WHERE platform_id = $1 ORDER BY created_at DESC
+		FROM ad_campaigns WHERE platform_id = $1 AND org_id = $2 ORDER BY created_at DESC
 	`
-	rows, err := r.db.Query(query, platformID)
+	rows, err := r.db.Query(query, platformID, orgID)
 	if err != nil {
 		return nil, err
 	}
@@ -239,23 +248,21 @@ func (r *adCampaignRepository) Update(c *domain.AdCampaign) error {
 	query := `
 		UPDATE ad_campaigns SET name=$1, status=$2, budget=$3, spent=$4,
 			impressions=$5, clicks=$6, conversions=$7, cpc=$8, cpm=$9, ctr=$10,
-			start_date=$11, end_date=$12, updated_at=$13 WHERE id=$14
+			start_date=$11, end_date=$12, updated_at=$13 WHERE id=$14 AND org_id=$15
 	`
 	c.UpdatedAt = time.Now()
-	_, err := r.db.Exec(query, c.Name, c.Status, c.Budget, c.Spent,
+	result, err := r.db.Exec(query, c.Name, c.Status, c.Budget, c.Spent,
 		c.Impressions, c.Clicks, c.Conversions, c.CPC, c.CPM, c.CTR,
-		c.StartDate, c.EndDate, c.UpdatedAt, c.ID)
-	return err
+		c.StartDate, c.EndDate, c.UpdatedAt, c.ID, c.OrganizationID)
+	return tenant.Affected(result, err)
 }
 
-func (r *adCampaignRepository) Delete(id string) error {
-	_, err := r.db.Exec(`DELETE FROM ad_campaigns WHERE id = $1`, id)
-	return err
+func (r *adCampaignRepository) Delete(orgID, id string) error {
+	return tenant.Affected(r.db.Exec(`DELETE FROM ad_campaigns WHERE id = $1 AND org_id = $2`, id, orgID))
 }
 
-func (r *adCampaignRepository) UpdateStatus(id, status string) error {
-	_, err := r.db.Exec(`UPDATE ad_campaigns SET status=$1, updated_at=NOW() WHERE id=$2`, status, id)
-	return err
+func (r *adCampaignRepository) UpdateStatus(orgID, id, status string) error {
+	return tenant.Affected(r.db.Exec(`UPDATE ad_campaigns SET status=$1, updated_at=NOW() WHERE id=$2 AND org_id=$3`, status, id, orgID))
 }
 
 // ===========================

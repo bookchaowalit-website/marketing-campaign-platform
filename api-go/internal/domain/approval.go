@@ -63,29 +63,32 @@ type ApprovalResponse struct {
 // ApprovalWorkflowRepository defines the interface for approval workflow repository
 type ApprovalWorkflowRepository interface {
 	Create(ctx context.Context, workflow *ApprovalWorkflow) error
-	GetByID(ctx context.Context, id string) (*ApprovalWorkflow, error)
+	GetByID(ctx context.Context, organizationID, id string) (*ApprovalWorkflow, error)
 	List(ctx context.Context, organizationID string, limit, offset int) ([]*ApprovalWorkflow, error)
 	Update(ctx context.Context, workflow *ApprovalWorkflow) error
-	Delete(ctx context.Context, id string) error
+	Delete(ctx context.Context, organizationID, id string) error
 }
 
 // ApprovalStepRepository defines the interface for approval step repository
+//
+// Steps have no organization of their own: check the workflow first.
 type ApprovalStepRepository interface {
 	Create(ctx context.Context, step *ApprovalStep) error
 	GetByWorkflowID(ctx context.Context, workflowID string) ([]*ApprovalStep, error)
-	GetByID(ctx context.Context, id string) (*ApprovalStep, error)
 	DeleteByWorkflowID(ctx context.Context, workflowID string) error
 }
 
 // ApprovalRequestRepository defines the interface for approval request repository
 type ApprovalRequestRepository interface {
 	Create(ctx context.Context, request *ApprovalRequest) error
-	GetByID(ctx context.Context, id string) (*ApprovalRequest, error)
+	GetByID(ctx context.Context, organizationID, id string) (*ApprovalRequest, error)
 	List(ctx context.Context, organizationID string, status, entityType string, limit, offset int) ([]*ApprovalRequest, error)
-	UpdateStatus(ctx context.Context, id string, status string, completedAt *time.Time) error
+	UpdateStatus(ctx context.Context, organizationID, id string, status string, completedAt *time.Time) error
 }
 
 // ApprovalResponseRepository defines the interface for approval response repository
+//
+// Responses have no organization of their own: check the request first.
 type ApprovalResponseRepository interface {
 	Create(ctx context.Context, response *ApprovalResponse) error
 	ListByRequest(ctx context.Context, requestID string) ([]*ApprovalResponse, error)

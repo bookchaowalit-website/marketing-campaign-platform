@@ -1,10 +1,12 @@
 package http
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/application/service"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
 	"github.com/gin-gonic/gin"
 )
 
@@ -45,6 +47,21 @@ func AuthMiddleware(authService *service.AuthService) gin.HandlerFunc {
 		c.Set("user_id", claims.UserID)
 		c.Set("email", claims.Email)
 		c.Set("role", claims.Role)
+
+		// The organization comes from the membership table, never from the
+		// client. Without one there is nothing the user may see: refuse.
+		organizationID, err := authService.ResolveOrganization(c.Request.Context(), claims.UserID)
+		if errors.Is(err, domain.ErrNoOrganization) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "No active organization"})
+			c.Abort()
+			return
+		}
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not resolve organization"})
+			c.Abort()
+			return
+		}
+		c.Set(organizationKey, organizationID)
 
 		c.Next()
 	}

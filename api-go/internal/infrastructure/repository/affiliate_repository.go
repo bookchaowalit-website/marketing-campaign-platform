@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/infrastructure/tenant"
 )
 
 // affiliateRepository implements domain.AffiliateRepository
@@ -62,21 +63,21 @@ func (r *affiliateRepository) Create(ctx context.Context, affiliate *domain.Affi
 	return err
 }
 
-// GetByID retrieves an affiliate by ID
-func (r *affiliateRepository) GetByID(ctx context.Context, id string) (*domain.Affiliate, error) {
-	query := `
-		SELECT id, user_id, organization_id, affiliate_code, status, commission_rate, commission_type,
-			fixed_commission_amount, total_clicks, total_signups, total_conversions, total_earnings,
-			total_paid, balance, minimum_payout, paypal_email, bank_name, bank_account, bank_routing,
-			tax_id, website, description, created_at, updated_at, approved_at, approved_by
-		FROM affiliates WHERE id = $1
-	`
+// affiliateColumns is the column list that scanAffiliate reads, in its order.
+const affiliateColumns = "id, user_id, organization_id, affiliate_code, status, commission_rate, commission_type, " +
+	"fixed_commission_amount, total_clicks, total_signups, total_conversions, total_earnings, " +
+	"total_paid, balance, minimum_payout, paypal_email, bank_name, bank_account, bank_routing, " +
+	"tax_id, website, description, created_at, updated_at, approved_at, approved_by"
 
+const selectAffiliate = "SELECT " + affiliateColumns + " FROM affiliates "
+
+// scanAffiliate reads one row of affiliateColumns.
+func scanAffiliate(row rowScanner) (*domain.Affiliate, error) {
 	affiliate := &domain.Affiliate{}
 	var approvedAt sql.NullTime
 	var approvedBy sql.NullString
 
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
+	err := row.Scan(
 		&affiliate.ID,
 		&affiliate.UserID,
 		&affiliate.OrganizationID,
@@ -104,7 +105,6 @@ func (r *affiliateRepository) GetByID(ctx context.Context, id string) (*domain.A
 		&approvedAt,
 		&approvedBy,
 	)
-
 	if err != nil {
 		return nil, err
 	}
@@ -119,256 +119,67 @@ func (r *affiliateRepository) GetByID(ctx context.Context, id string) (*domain.A
 	return affiliate, nil
 }
 
-// GetByUserID retrieves an affiliate by user ID
-func (r *affiliateRepository) GetByUserID(ctx context.Context, userID string) (*domain.Affiliate, error) {
-	query := `
-		SELECT id, user_id, organization_id, affiliate_code, status, commission_rate, commission_type,
-			fixed_commission_amount, total_clicks, total_signups, total_conversions, total_earnings,
-			total_paid, balance, minimum_payout, paypal_email, bank_name, bank_account, bank_routing,
-			tax_id, website, description, created_at, updated_at, approved_at, approved_by
-		FROM affiliates WHERE user_id = $1
-	`
+// GetByID retrieves an affiliate by ID
+func (r *affiliateRepository) GetByID(ctx context.Context, organizationID, id string) (*domain.Affiliate, error) {
+	return r.getOne(ctx, selectAffiliate+`WHERE id = $1 AND organization_id = $2`, id, organizationID)
+}
 
-	affiliate := &domain.Affiliate{}
-	var approvedAt sql.NullTime
-	var approvedBy sql.NullString
+// GetByIDForTracking retrieves the affiliate that a stored referral points at.
+func (r *affiliateRepository) GetByIDForTracking(ctx context.Context, id string) (*domain.Affiliate, error) {
+	return r.getOne(ctx, selectAffiliate+`WHERE id = $1`, id)
+}
 
-	err := r.db.QueryRowContext(ctx, query, userID).Scan(
-		&affiliate.ID,
-		&affiliate.UserID,
-		&affiliate.OrganizationID,
-		&affiliate.AffiliateCode,
-		&affiliate.Status,
-		&affiliate.CommissionRate,
-		&affiliate.CommissionType,
-		&affiliate.FixedCommissionAmount,
-		&affiliate.TotalClicks,
-		&affiliate.TotalSignups,
-		&affiliate.TotalConversions,
-		&affiliate.TotalEarnings,
-		&affiliate.TotalPaid,
-		&affiliate.Balance,
-		&affiliate.MinimumPayout,
-		&affiliate.PaypalEmail,
-		&affiliate.BankName,
-		&affiliate.BankAccount,
-		&affiliate.BankRouting,
-		&affiliate.TaxID,
-		&affiliate.Website,
-		&affiliate.Description,
-		&affiliate.CreatedAt,
-		&affiliate.UpdatedAt,
-		&approvedAt,
-		&approvedBy,
-	)
-
+func (r *affiliateRepository) getOne(ctx context.Context, query string, args ...interface{}) (*domain.Affiliate, error) {
+	affiliate, err := scanAffiliate(r.db.QueryRowContext(ctx, query, args...))
 	if err != nil {
-		return nil, err
-	}
-
-	if approvedAt.Valid {
-		affiliate.ApprovedAt = &approvedAt.Time
-	}
-	if approvedBy.Valid {
-		affiliate.ApprovedBy = approvedBy.String
+		return nil, tenant.NotFound(err)
 	}
 
 	return affiliate, nil
+}
+
+// IsOrganizationOwner says whether the user is an active owner of the organization
+func (r *affiliateRepository) IsOrganizationOwner(ctx context.Context, organizationID, userID string) (bool, error) {
+	var owner bool
+	err := r.db.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM organization_members
+			WHERE organization_id = $1 AND user_id = $2 AND role = 'owner' AND is_active
+		)
+	`, organizationID, userID).Scan(&owner)
+	return owner, err
+}
+
+// GetByUserID retrieves an affiliate by user ID
+func (r *affiliateRepository) GetByUserID(ctx context.Context, organizationID, userID string) (*domain.Affiliate, error) {
+	return r.getOne(ctx, selectAffiliate+`WHERE user_id = $1 AND organization_id = $2`, userID, organizationID)
 }
 
 // GetByCode retrieves an affiliate by affiliate code
 func (r *affiliateRepository) GetByCode(ctx context.Context, code string) (*domain.Affiliate, error) {
-	query := `
-		SELECT id, user_id, organization_id, affiliate_code, status, commission_rate, commission_type,
-			fixed_commission_amount, total_clicks, total_signups, total_conversions, total_earnings,
-			total_paid, balance, minimum_payout, paypal_email, bank_name, bank_account, bank_routing,
-			tax_id, website, description, created_at, updated_at, approved_at, approved_by
-		FROM affiliates WHERE affiliate_code = $1
-	`
-
-	affiliate := &domain.Affiliate{}
-	var approvedAt sql.NullTime
-	var approvedBy sql.NullString
-
-	err := r.db.QueryRowContext(ctx, query, code).Scan(
-		&affiliate.ID,
-		&affiliate.UserID,
-		&affiliate.OrganizationID,
-		&affiliate.AffiliateCode,
-		&affiliate.Status,
-		&affiliate.CommissionRate,
-		&affiliate.CommissionType,
-		&affiliate.FixedCommissionAmount,
-		&affiliate.TotalClicks,
-		&affiliate.TotalSignups,
-		&affiliate.TotalConversions,
-		&affiliate.TotalEarnings,
-		&affiliate.TotalPaid,
-		&affiliate.Balance,
-		&affiliate.MinimumPayout,
-		&affiliate.PaypalEmail,
-		&affiliate.BankName,
-		&affiliate.BankAccount,
-		&affiliate.BankRouting,
-		&affiliate.TaxID,
-		&affiliate.Website,
-		&affiliate.Description,
-		&affiliate.CreatedAt,
-		&affiliate.UpdatedAt,
-		&approvedAt,
-		&approvedBy,
-	)
-
-	if err != nil {
-		return nil, err
-	}
-
-	if approvedAt.Valid {
-		affiliate.ApprovedAt = &approvedAt.Time
-	}
-	if approvedBy.Valid {
-		affiliate.ApprovedBy = approvedBy.String
-	}
-
-	return affiliate, nil
+	return scanAffiliate(r.db.QueryRowContext(ctx, selectAffiliate+`WHERE affiliate_code = $1`, code))
 }
 
 // GetAllByOrganizationID retrieves all affiliates for an organization with pagination
 func (r *affiliateRepository) GetAllByOrganizationID(ctx context.Context, organizationID string, limit, offset int) ([]*domain.Affiliate, error) {
-	query := `
-		SELECT id, user_id, organization_id, affiliate_code, status, commission_rate, commission_type,
-			fixed_commission_amount, total_clicks, total_signups, total_conversions, total_earnings,
-			total_paid, balance, minimum_payout, paypal_email, bank_name, bank_account, bank_routing,
-			tax_id, website, description, created_at, updated_at, approved_at, approved_by
-		FROM affiliates WHERE organization_id = $1
+	query := selectAffiliate + `
+		WHERE organization_id = $1
 		ORDER BY created_at DESC
 		LIMIT $2 OFFSET $3
 	`
 
-	rows, err := r.db.QueryContext(ctx, query, organizationID, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	affiliates := make([]*domain.Affiliate, 0)
-	for rows.Next() {
-		affiliate := &domain.Affiliate{}
-		var approvedAt sql.NullTime
-		var approvedBy sql.NullString
-
-		err := rows.Scan(
-			&affiliate.ID,
-			&affiliate.UserID,
-			&affiliate.OrganizationID,
-			&affiliate.AffiliateCode,
-			&affiliate.Status,
-			&affiliate.CommissionRate,
-			&affiliate.CommissionType,
-			&affiliate.FixedCommissionAmount,
-			&affiliate.TotalClicks,
-			&affiliate.TotalSignups,
-			&affiliate.TotalConversions,
-			&affiliate.TotalEarnings,
-			&affiliate.TotalPaid,
-			&affiliate.Balance,
-			&affiliate.MinimumPayout,
-			&affiliate.PaypalEmail,
-			&affiliate.BankName,
-			&affiliate.BankAccount,
-			&affiliate.BankRouting,
-			&affiliate.TaxID,
-			&affiliate.Website,
-			&affiliate.Description,
-			&affiliate.CreatedAt,
-			&affiliate.UpdatedAt,
-			&approvedAt,
-			&approvedBy,
-		)
-		if err != nil {
-			return nil, err
-		}
-
-		if approvedAt.Valid {
-			affiliate.ApprovedAt = &approvedAt.Time
-		}
-		if approvedBy.Valid {
-			affiliate.ApprovedBy = approvedBy.String
-		}
-
-		affiliates = append(affiliates, affiliate)
-	}
-
-	return affiliates, rows.Err()
+	return queryRows(ctx, r.db, scanAffiliate, query, organizationID, limit, offset)
 }
 
 // GetByStatus retrieves affiliates by status for an organization
 func (r *affiliateRepository) GetByStatus(ctx context.Context, organizationID, status string, limit, offset int) ([]*domain.Affiliate, error) {
-	query := `
-		SELECT id, user_id, organization_id, affiliate_code, status, commission_rate, commission_type,
-			fixed_commission_amount, total_clicks, total_signups, total_conversions, total_earnings,
-			total_paid, balance, minimum_payout, paypal_email, bank_name, bank_account, bank_routing,
-			tax_id, website, description, created_at, updated_at, approved_at, approved_by
-		FROM affiliates WHERE organization_id = $1 AND status = $2
+	query := selectAffiliate + `
+		WHERE organization_id = $1 AND status = $2
 		ORDER BY created_at DESC
 		LIMIT $3 OFFSET $4
 	`
 
-	rows, err := r.db.QueryContext(ctx, query, organizationID, status, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	affiliates := make([]*domain.Affiliate, 0)
-	for rows.Next() {
-		affiliate := &domain.Affiliate{}
-		var approvedAt sql.NullTime
-		var approvedBy sql.NullString
-
-		err := rows.Scan(
-			&affiliate.ID,
-			&affiliate.UserID,
-			&affiliate.OrganizationID,
-			&affiliate.AffiliateCode,
-			&affiliate.Status,
-			&affiliate.CommissionRate,
-			&affiliate.CommissionType,
-			&affiliate.FixedCommissionAmount,
-			&affiliate.TotalClicks,
-			&affiliate.TotalSignups,
-			&affiliate.TotalConversions,
-			&affiliate.TotalEarnings,
-			&affiliate.TotalPaid,
-			&affiliate.Balance,
-			&affiliate.MinimumPayout,
-			&affiliate.PaypalEmail,
-			&affiliate.BankName,
-			&affiliate.BankAccount,
-			&affiliate.BankRouting,
-			&affiliate.TaxID,
-			&affiliate.Website,
-			&affiliate.Description,
-			&affiliate.CreatedAt,
-			&affiliate.UpdatedAt,
-			&approvedAt,
-			&approvedBy,
-		)
-		if err != nil {
-			return nil, err
-		}
-
-		if approvedAt.Valid {
-			affiliate.ApprovedAt = &approvedAt.Time
-		}
-		if approvedBy.Valid {
-			affiliate.ApprovedBy = approvedBy.String
-		}
-
-		affiliates = append(affiliates, affiliate)
-	}
-
-	return affiliates, rows.Err()
+	return queryRows(ctx, r.db, scanAffiliate, query, organizationID, status, limit, offset)
 }
 
 // Update updates an existing affiliate
@@ -380,12 +191,12 @@ func (r *affiliateRepository) Update(ctx context.Context, affiliate *domain.Affi
 			total_paid = $10, balance = $11, minimum_payout = $12, paypal_email = $13,
 			bank_name = $14, bank_account = $15, bank_routing = $16, tax_id = $17,
 			website = $18, description = $19, updated_at = $20
-		WHERE id = $1
+		WHERE id = $1 AND organization_id = $21
 	`
 
 	affiliate.UpdatedAt = time.Now()
 
-	_, err := r.db.ExecContext(ctx, query,
+	result, err := r.db.ExecContext(ctx, query,
 		affiliate.ID,
 		affiliate.Status,
 		affiliate.CommissionRate,
@@ -406,16 +217,16 @@ func (r *affiliateRepository) Update(ctx context.Context, affiliate *domain.Affi
 		affiliate.Website,
 		affiliate.Description,
 		affiliate.UpdatedAt,
+		affiliate.OrganizationID,
 	)
 
-	return err
+	return tenant.Affected(result, err)
 }
 
 // Delete deletes an affiliate
-func (r *affiliateRepository) Delete(ctx context.Context, id string) error {
-	query := `DELETE FROM affiliates WHERE id = $1`
-	_, err := r.db.ExecContext(ctx, query, id)
-	return err
+func (r *affiliateRepository) Delete(ctx context.Context, organizationID, id string) error {
+	query := `DELETE FROM affiliates WHERE id = $1 AND organization_id = $2`
+	return tenant.Affected(r.db.ExecContext(ctx, query, id, organizationID))
 }
 
 // GetStats retrieves affiliate statistics for an organization
@@ -464,6 +275,20 @@ func (r *affiliateRepository) GetStats(ctx context.Context, organizationID strin
 	return stats, nil
 }
 
+// scanLeaderboardEntry reads one row of the leaderboard query.
+func scanLeaderboardEntry(row rowScanner) (domain.AffiliateLeaderboard, error) {
+	entry := domain.AffiliateLeaderboard{}
+	err := row.Scan(
+		&entry.AffiliateID,
+		&entry.AffiliateCode,
+		&entry.Name,
+		&entry.Conversions,
+		&entry.Earnings,
+	)
+
+	return entry, err
+}
+
 // GetLeaderboard retrieves the top performing affiliates
 func (r *affiliateRepository) GetLeaderboard(ctx context.Context, organizationID string, limit int) ([]domain.AffiliateLeaderboard, error) {
 	query := `
@@ -476,35 +301,13 @@ func (r *affiliateRepository) GetLeaderboard(ctx context.Context, organizationID
 		LIMIT $2
 	`
 
-	rows, err := r.db.QueryContext(ctx, query, organizationID, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	leaderboard := make([]domain.AffiliateLeaderboard, 0)
-	for rows.Next() {
-		entry := domain.AffiliateLeaderboard{}
-		err := rows.Scan(
-			&entry.AffiliateID,
-			&entry.AffiliateCode,
-			&entry.Name,
-			&entry.Conversions,
-			&entry.Earnings,
-		)
-		if err != nil {
-			return nil, err
-		}
-		leaderboard = append(leaderboard, entry)
-	}
-
-	return leaderboard, rows.Err()
+	return queryRows(ctx, r.db, scanLeaderboardEntry, query, organizationID, limit)
 }
 
 // GetDashboard retrieves dashboard data for an affiliate
-func (r *affiliateRepository) GetDashboard(ctx context.Context, affiliateID string) (*domain.AffiliateDashboard, error) {
+func (r *affiliateRepository) GetDashboard(ctx context.Context, organizationID, affiliateID string) (*domain.AffiliateDashboard, error) {
 	// Get affiliate
-	affiliate, err := r.GetByID(ctx, affiliateID)
+	affiliate, err := r.GetByID(ctx, organizationID, affiliateID)
 	if err != nil {
 		return nil, err
 	}
@@ -514,11 +317,8 @@ func (r *affiliateRepository) GetDashboard(ctx context.Context, affiliateID stri
 	}
 
 	// Get recent referrals
-	referralQuery := `
-		SELECT id, affiliate_id, affiliate_link_id, referred_user_id, referral_code, status,
-			click_timestamp, signup_timestamp, conversion_timestamp, order_id, order_amount,
-			commission_amount, commission_status, ip_address, user_agent, referrer_url, created_at, updated_at
-		FROM referrals WHERE affiliate_id = $1
+	referralQuery := selectReferral + `
+		WHERE affiliate_id = $1
 		ORDER BY created_at DESC
 		LIMIT 10
 	`
@@ -531,67 +331,17 @@ func (r *affiliateRepository) GetDashboard(ctx context.Context, affiliateID stri
 
 	dashboard.RecentReferrals = make([]domain.Referral, 0)
 	for rows.Next() {
-		referral := domain.Referral{}
-		var signupTime, convTime sql.NullTime
-		var referredUserID, linkID, orderID, ip, userAgent, referrerURL sql.NullString
-
-		err := rows.Scan(
-			&referral.ID,
-			&referral.AffiliateID,
-			&linkID,
-			&referredUserID,
-			&referral.ReferralCode,
-			&referral.Status,
-			&referral.ClickTimestamp,
-			&signupTime,
-			&convTime,
-			&orderID,
-			&referral.OrderAmount,
-			&referral.CommissionAmount,
-			&referral.CommissionStatus,
-			&ip,
-			&userAgent,
-			&referrerURL,
-			&referral.CreatedAt,
-			&referral.UpdatedAt,
-		)
+		referral, err := scanReferral(rows)
 		if err != nil {
 			return nil, err
 		}
 
-		if signupTime.Valid {
-			referral.SignupTimestamp = &signupTime.Time
-		}
-		if convTime.Valid {
-			referral.ConversionTimestamp = &convTime.Time
-		}
-		if linkID.Valid {
-			referral.AffiliateLinkID = linkID.String
-		}
-		if referredUserID.Valid {
-			referral.ReferredUserID = referredUserID.String
-		}
-		if orderID.Valid {
-			referral.OrderID = orderID.String
-		}
-		if ip.Valid {
-			referral.IPAddress = ip.String
-		}
-		if userAgent.Valid {
-			referral.UserAgent = userAgent.String
-		}
-		if referrerURL.Valid {
-			referral.ReferrerURL = referrerURL.String
-		}
-
-		dashboard.RecentReferrals = append(dashboard.RecentReferrals, referral)
+		dashboard.RecentReferrals = append(dashboard.RecentReferrals, *referral)
 	}
 
 	// Get recent commissions
-	commissionQuery := `
-		SELECT id, affiliate_id, referral_id, amount, status, type, description, reference_id,
-			created_at, updated_at, approved_at, approved_by, paid_at, payout_id
-		FROM commissions WHERE affiliate_id = $1
+	commissionQuery := selectCommission + `
+		WHERE affiliate_id = $1
 		ORDER BY created_at DESC
 		LIMIT 10
 	`
@@ -604,53 +354,12 @@ func (r *affiliateRepository) GetDashboard(ctx context.Context, affiliateID stri
 
 	dashboard.RecentCommissions = make([]domain.Commission, 0)
 	for commRows.Next() {
-		commission := domain.Commission{}
-		var referralID, description, refID, approvedBy, payoutID sql.NullString
-		var approvedAt, paidAt sql.NullTime
-
-		err := commRows.Scan(
-			&commission.ID,
-			&commission.AffiliateID,
-			&referralID,
-			&commission.Amount,
-			&commission.Status,
-			&commission.Type,
-			&description,
-			&refID,
-			&commission.CreatedAt,
-			&commission.UpdatedAt,
-			&approvedAt,
-			&approvedBy,
-			&paidAt,
-			&payoutID,
-		)
+		commission, err := scanCommission(commRows)
 		if err != nil {
 			return nil, err
 		}
 
-		if referralID.Valid {
-			commission.ReferralID = referralID.String
-		}
-		if description.Valid {
-			commission.Description = description.String
-		}
-		if refID.Valid {
-			commission.ReferenceID = refID.String
-		}
-		if approvedAt.Valid {
-			commission.ApprovedAt = &approvedAt.Time
-		}
-		if approvedBy.Valid {
-			commission.ApprovedBy = approvedBy.String
-		}
-		if paidAt.Valid {
-			commission.PaidAt = &paidAt.Time
-		}
-		if payoutID.Valid {
-			commission.PayoutID = payoutID.String
-		}
-
-		dashboard.RecentCommissions = append(dashboard.RecentCommissions, commission)
+		dashboard.RecentCommissions = append(dashboard.RecentCommissions, *commission)
 	}
 
 	// Get top links

@@ -1,6 +1,6 @@
 from sqlalchemy.orm import Session
 from typing import List, Dict, Any
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import random
 
 
@@ -29,7 +29,7 @@ class AnalyticsService:
         """Get trend analysis for a specific metric"""
         # Generate mock trend data
         data_points = []
-        end_date = datetime.utcnow()
+        end_date = datetime.now(timezone.utc)
         
         for i in range(30):
             date = end_date - timedelta(days=i)

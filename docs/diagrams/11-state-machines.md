@@ -39,7 +39,7 @@ stateDiagram-v2
 Sources: `api-go/internal/delivery/http/unified_campaign_handler.go`, `api-go/internal/infrastructure/repository/unified_campaign_repository.go` (`Create` ไม่ใส่ `approval_status`, `SubmitForApproval`, `Approve`, `Reject`), `api-go/migrations/012_phase1_unified_campaigns.up.sql` (`approval_status DEFAULT 'pending'`)
 
 `status` อื่น (`planning, scheduled, active, paused, completed, cancelled`) เปลี่ยนได้ผ่าน `PUT` เท่านั้น; `not_required` และ `revisions_requested` ไม่มีโค้ดเขียน; SQL ของ submit/approve/reject ไม่มี `WHERE approval_status = ...` จึงไม่มี guard
-ในทางปฏิบัติ `POST /unified-campaigns` ส่ง `organization_id = ""` (JWT ไม่มี org) ซึ่ง cast เป็น UUID ไม่ได้: insert จะ error ก่อนเข้า state machine นี้ (`PRODUCT.md` §Trust boundaries, README §api-go)
+submit/approve/reject จำกัดที่ `organization_id` ของผู้เรียก (org อื่นได้ 404)
 
 ## A/B test (`ab_tests.status`)
 

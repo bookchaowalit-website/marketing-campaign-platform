@@ -1,11 +1,13 @@
 package repository
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/infrastructure/tenant"
 	"github.com/google/uuid"
 )
 
@@ -35,25 +37,25 @@ func (r *smsListRepository) Create(l *domain.SMSList) error {
 	return err
 }
 
-func (r *smsListRepository) GetByID(id string) (*domain.SMSList, error) {
+func (r *smsListRepository) GetByID(orgID, id string) (*domain.SMSList, error) {
 	query := `
-		SELECT id, org_id, name, description, subscriber_count, status, created_at, updated_at
-		FROM sms_lists WHERE id = $1
+		SELECT id, org_id, name, COALESCE(description, ''), subscriber_count, status, created_at, updated_at
+		FROM sms_lists WHERE id = $1 AND org_id = $2
 	`
 	l := &domain.SMSList{}
-	err := r.db.QueryRow(query, id).Scan(
+	err := r.db.QueryRow(query, id, orgID).Scan(
 		&l.ID, &l.OrganizationID, &l.Name, &l.Description, &l.SubscriberCount,
 		&l.Status, &l.CreatedAt, &l.UpdatedAt,
 	)
 	if err != nil {
-		return nil, err
+		return nil, tenant.NotFound(err)
 	}
 	return l, nil
 }
 
 func (r *smsListRepository) ListByOrg(orgID string) ([]*domain.SMSList, error) {
 	query := `
-		SELECT id, org_id, name, description, subscriber_count, status, created_at, updated_at
+		SELECT id, org_id, name, COALESCE(description, ''), subscriber_count, status, created_at, updated_at
 		FROM sms_lists WHERE org_id = $1 ORDER BY created_at DESC
 	`
 	rows, err := r.db.Query(query, orgID)
@@ -79,21 +81,19 @@ func (r *smsListRepository) ListByOrg(orgID string) ([]*domain.SMSList, error) {
 
 func (r *smsListRepository) Update(l *domain.SMSList) error {
 	query := `
-		UPDATE sms_lists SET name=$1, description=$2, subscriber_count=$3, status=$4, updated_at=$5 WHERE id=$6
+		UPDATE sms_lists SET name=$1, description=$2, subscriber_count=$3, status=$4, updated_at=$5 WHERE id=$6 AND org_id=$7
 	`
 	l.UpdatedAt = time.Now()
-	_, err := r.db.Exec(query, l.Name, l.Description, l.SubscriberCount, l.Status, l.UpdatedAt, l.ID)
-	return err
+	result, err := r.db.Exec(query, l.Name, l.Description, l.SubscriberCount, l.Status, l.UpdatedAt, l.ID, l.OrganizationID)
+	return tenant.Affected(result, err)
 }
 
-func (r *smsListRepository) Delete(id string) error {
-	_, err := r.db.Exec(`DELETE FROM sms_lists WHERE id = $1`, id)
-	return err
+func (r *smsListRepository) Delete(orgID, id string) error {
+	return tenant.Affected(r.db.Exec(`DELETE FROM sms_lists WHERE id = $1 AND org_id = $2`, id, orgID))
 }
 
-func (r *smsListRepository) UpdateSubscriberCount(id string, count int) error {
-	_, err := r.db.Exec(`UPDATE sms_lists SET subscriber_count = $1, updated_at = NOW() WHERE id = $2`, count, id)
-	return err
+func (r *smsListRepository) UpdateSubscriberCount(orgID, id string, count int) error {
+	return tenant.Affected(r.db.Exec(`UPDATE sms_lists SET subscriber_count = $1, updated_at = NOW() WHERE id = $2 AND org_id = $3`, count, id, orgID))
 }
 
 // ===========================
@@ -109,6 +109,12 @@ func NewSMSSubscriberRepository(db *sql.DB) domain.SMSSubscriberRepository {
 }
 
 func (r *smsSubscriberRepository) Create(s *domain.SMSSubscriber) error {
+	if s.ListID != nil {
+		if err := tenant.RequireOwned(context.Background(), r.db, tenant.SMSLists, s.OrganizationID, *s.ListID); err != nil {
+			return err
+		}
+	}
+
 	query := `
 		INSERT INTO sms_subscribers (id, org_id, list_id, phone, first_name, last_name, custom_fields, status, subscribed_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -129,21 +135,21 @@ func (r *smsSubscriberRepository) Create(s *domain.SMSSubscriber) error {
 	return err
 }
 
-func (r *smsSubscriberRepository) GetByID(id string) (*domain.SMSSubscriber, error) {
+func (r *smsSubscriberRepository) GetByID(orgID, id string) (*domain.SMSSubscriber, error) {
 	query := `
-		SELECT id, org_id, list_id, phone, first_name, last_name, custom_fields, status,
-			subscribed_at, opted_out_at, opt_out_reason, created_at, updated_at
-		FROM sms_subscribers WHERE id = $1
+		SELECT id, org_id, list_id, phone, COALESCE(first_name, ''), COALESCE(last_name, ''), custom_fields, status,
+			subscribed_at, opted_out_at, COALESCE(opt_out_reason, ''), created_at, updated_at
+		FROM sms_subscribers WHERE id = $1 AND org_id = $2
 	`
 	s := &domain.SMSSubscriber{}
 	var customFieldsRaw []byte
-	err := r.db.QueryRow(query, id).Scan(
+	err := r.db.QueryRow(query, id, orgID).Scan(
 		&s.ID, &s.OrganizationID, &s.ListID, &s.Phone, &s.FirstName, &s.LastName,
 		&customFieldsRaw, &s.Status, &s.SubscribedAt, &s.OptedOutAt, &s.OptOutReason,
 		&s.CreatedAt, &s.UpdatedAt,
 	)
 	if err != nil {
-		return nil, err
+		return nil, tenant.NotFound(err)
 	}
 	if len(customFieldsRaw) > 0 {
 		json.Unmarshal(customFieldsRaw, &s.CustomFields)
@@ -153,8 +159,8 @@ func (r *smsSubscriberRepository) GetByID(id string) (*domain.SMSSubscriber, err
 
 func (r *smsSubscriberRepository) GetByPhone(orgID, phone string) (*domain.SMSSubscriber, error) {
 	query := `
-		SELECT id, org_id, list_id, phone, first_name, last_name, custom_fields, status,
-			subscribed_at, opted_out_at, opt_out_reason, created_at, updated_at
+		SELECT id, org_id, list_id, phone, COALESCE(first_name, ''), COALESCE(last_name, ''), custom_fields, status,
+			subscribed_at, opted_out_at, COALESCE(opt_out_reason, ''), created_at, updated_at
 		FROM sms_subscribers WHERE org_id = $1 AND phone = $2
 	`
 	s := &domain.SMSSubscriber{}
@@ -190,12 +196,10 @@ func (r *smsSubscriberRepository) ListByOrg(orgID, status string, limit, offset 
 	}
 
 	query := `
-		SELECT id, org_id, list_id, phone, first_name, last_name, status, subscribed_at, created_at
+		SELECT id, org_id, list_id, phone, COALESCE(first_name, ''), COALESCE(last_name, ''), status, subscribed_at, created_at
 		FROM sms_subscribers WHERE org_id = $1`
 	if status != "" {
-		query += ` AND status = $` + itoa(argIdx)
-		args = append(args, status)
-		argIdx++
+		query += ` AND status = $2`
 	}
 	query += ` ORDER BY created_at DESC LIMIT $` + itoa(argIdx) + ` OFFSET $` + itoa(argIdx+1)
 	args = append(args, limit, offset)
@@ -221,10 +225,10 @@ func (r *smsSubscriberRepository) ListByOrg(orgID, status string, limit, offset 
 	return subscribers, total, nil
 }
 
-func (r *smsSubscriberRepository) ListByList(listID string, status string, limit, offset int) ([]*domain.SMSSubscriber, int, error) {
-	countQuery := `SELECT COUNT(*) FROM sms_subscribers WHERE list_id = $1`
-	args := []interface{}{listID}
-	argIdx := 2
+func (r *smsSubscriberRepository) ListByList(orgID, listID string, status string, limit, offset int) ([]*domain.SMSSubscriber, int, error) {
+	countQuery := `SELECT COUNT(*) FROM sms_subscribers WHERE list_id = $1 AND org_id = $2`
+	args := []interface{}{listID, orgID}
+	argIdx := 3
 
 	if status != "" {
 		countQuery += ` AND status = $` + itoa(argIdx)
@@ -238,12 +242,10 @@ func (r *smsSubscriberRepository) ListByList(listID string, status string, limit
 	}
 
 	query := `
-		SELECT id, org_id, list_id, phone, first_name, last_name, status, subscribed_at, created_at
-		FROM sms_subscribers WHERE list_id = $1`
+		SELECT id, org_id, list_id, phone, COALESCE(first_name, ''), COALESCE(last_name, ''), status, subscribed_at, created_at
+		FROM sms_subscribers WHERE list_id = $1 AND org_id = $2`
 	if status != "" {
-		query += ` AND status = $` + itoa(argIdx)
-		args = append(args, status)
-		argIdx++
+		query += ` AND status = $3`
 	}
 	query += ` ORDER BY created_at DESC LIMIT $` + itoa(argIdx) + ` OFFSET $` + itoa(argIdx+1)
 	args = append(args, limit, offset)
@@ -271,24 +273,23 @@ func (r *smsSubscriberRepository) ListByList(listID string, status string, limit
 
 func (r *smsSubscriberRepository) Update(s *domain.SMSSubscriber) error {
 	query := `
-		UPDATE sms_subscribers SET phone=$1, first_name=$2, last_name=$3, status=$4, updated_at=$5 WHERE id=$6
+		UPDATE sms_subscribers SET phone=$1, first_name=$2, last_name=$3, status=$4, updated_at=$5 WHERE id=$6 AND org_id=$7
 	`
 	s.UpdatedAt = time.Now()
-	_, err := r.db.Exec(query, s.Phone, s.FirstName, s.LastName, s.Status, s.UpdatedAt, s.ID)
-	return err
+	result, err := r.db.Exec(query, s.Phone, s.FirstName, s.LastName, s.Status, s.UpdatedAt, s.ID, s.OrganizationID)
+	return tenant.Affected(result, err)
 }
 
-func (r *smsSubscriberRepository) Delete(id string) error {
-	_, err := r.db.Exec(`DELETE FROM sms_subscribers WHERE id = $1`, id)
-	return err
+func (r *smsSubscriberRepository) Delete(orgID, id string) error {
+	return tenant.Affected(r.db.Exec(`DELETE FROM sms_subscribers WHERE id = $1 AND org_id = $2`, id, orgID))
 }
 
-func (r *smsSubscriberRepository) OptOut(id string, reason string) error {
+func (r *smsSubscriberRepository) OptOut(orgID, id string, reason string) error {
 	now := time.Now()
-	_, err := r.db.Exec(`
-		UPDATE sms_subscribers SET status='opted_out', opted_out_at=$1, opt_out_reason=$2, updated_at=$3 WHERE id=$4
-	`, now, reason, now, id)
-	return err
+	result, err := r.db.Exec(`
+		UPDATE sms_subscribers SET status='opted_out', opted_out_at=$1, opt_out_reason=$2, updated_at=$3 WHERE id=$4 AND org_id=$5
+	`, now, reason, now, id, orgID)
+	return tenant.Affected(result, err)
 }
 
 // ===========================
@@ -304,6 +305,12 @@ func NewSMSCampaignRepository(db *sql.DB) domain.SMSCampaignRepository {
 }
 
 func (r *smsCampaignRepository) Create(c *domain.SMSCampaign) error {
+	if c.ListID != nil {
+		if err := tenant.RequireOwned(context.Background(), r.db, tenant.SMSLists, c.OrganizationID, *c.ListID); err != nil {
+			return err
+		}
+	}
+
 	query := `
 		INSERT INTO sms_campaigns (id, org_id, list_id, name, message_template, status, scheduled_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -318,20 +325,20 @@ func (r *smsCampaignRepository) Create(c *domain.SMSCampaign) error {
 	return err
 }
 
-func (r *smsCampaignRepository) GetByID(id string) (*domain.SMSCampaign, error) {
+func (r *smsCampaignRepository) GetByID(orgID, id string) (*domain.SMSCampaign, error) {
 	query := `
 		SELECT id, org_id, list_id, name, message_template, status, scheduled_at, sent_at,
 			sent_count, delivered_count, failed_count, opt_out_count, cost, created_at, updated_at
-		FROM sms_campaigns WHERE id = $1
+		FROM sms_campaigns WHERE id = $1 AND org_id = $2
 	`
 	c := &domain.SMSCampaign{}
-	err := r.db.QueryRow(query, id).Scan(
+	err := r.db.QueryRow(query, id, orgID).Scan(
 		&c.ID, &c.OrganizationID, &c.ListID, &c.Name, &c.MessageTemplate,
 		&c.Status, &c.ScheduledAt, &c.SentAt, &c.SentCount, &c.DeliveredCount,
 		&c.FailedCount, &c.OptOutCount, &c.Cost, &c.CreatedAt, &c.UpdatedAt,
 	)
 	if err != nil {
-		return nil, err
+		return nil, tenant.NotFound(err)
 	}
 	return c, nil
 }
@@ -357,9 +364,7 @@ func (r *smsCampaignRepository) ListByOrg(orgID, status string, limit, offset in
 			sent_count, delivered_count, failed_count, cost, created_at
 		FROM sms_campaigns WHERE org_id = $1`
 	if status != "" {
-		query += ` AND status = $` + itoa(argIdx)
-		args = append(args, status)
-		argIdx++
+		query += ` AND status = $2`
 	}
 	query += ` ORDER BY created_at DESC LIMIT $` + itoa(argIdx) + ` OFFSET $` + itoa(argIdx+1)
 	args = append(args, limit, offset)
@@ -390,33 +395,30 @@ func (r *smsCampaignRepository) Update(c *domain.SMSCampaign) error {
 	query := `
 		UPDATE sms_campaigns SET name=$1, message_template=$2, status=$3, scheduled_at=$4,
 			sent_at=$5, sent_count=$6, delivered_count=$7, failed_count=$8,
-			opt_out_count=$9, cost=$10, updated_at=$11 WHERE id=$12
+			opt_out_count=$9, cost=$10, updated_at=$11 WHERE id=$12 AND org_id=$13
 	`
 	c.UpdatedAt = time.Now()
-	_, err := r.db.Exec(query, c.Name, c.MessageTemplate, c.Status, c.ScheduledAt,
+	result, err := r.db.Exec(query, c.Name, c.MessageTemplate, c.Status, c.ScheduledAt,
 		c.SentAt, c.SentCount, c.DeliveredCount, c.FailedCount, c.OptOutCount,
-		c.Cost, c.UpdatedAt, c.ID)
-	return err
+		c.Cost, c.UpdatedAt, c.ID, c.OrganizationID)
+	return tenant.Affected(result, err)
 }
 
-func (r *smsCampaignRepository) Delete(id string) error {
-	_, err := r.db.Exec(`DELETE FROM sms_campaigns WHERE id = $1`, id)
-	return err
+func (r *smsCampaignRepository) Delete(orgID, id string) error {
+	return tenant.Affected(r.db.Exec(`DELETE FROM sms_campaigns WHERE id = $1 AND org_id = $2`, id, orgID))
 }
 
-func (r *smsCampaignRepository) UpdateStatus(id, status string) error {
+func (r *smsCampaignRepository) UpdateStatus(orgID, id, status string) error {
 	now := time.Now()
-	query := `UPDATE sms_campaigns SET status=$1, updated_at=$2 WHERE id=$3`
+	query := `UPDATE sms_campaigns SET status=$1, updated_at=$2 WHERE id=$3 AND org_id=$4`
 	if status == "sending" {
-		query = `UPDATE sms_campaigns SET status=$1, sent_at=$2, updated_at=$3 WHERE id=$4`
-		_, err := r.db.Exec(query, status, now, now, id)
-		return err
+		query = `UPDATE sms_campaigns SET status=$1, sent_at=$2, updated_at=$3 WHERE id=$4 AND org_id=$5`
+		return tenant.Affected(r.db.Exec(query, status, now, now, id, orgID))
 	}
-	_, err := r.db.Exec(query, status, now, id)
-	return err
+	return tenant.Affected(r.db.Exec(query, status, now, id, orgID))
 }
 
-func (r *smsCampaignRepository) UpdateSendStats(id string, sentCount, deliveredCount, failedCount int, cost float64) error {
+func (r *smsCampaignRepository) UpdateSendStats(orgID, id string, sentCount, deliveredCount, failedCount int, cost float64) error {
 	now := time.Now()
 	status := "sent"
 	if failedCount > 0 && sentCount == failedCount {
@@ -424,11 +426,11 @@ func (r *smsCampaignRepository) UpdateSendStats(id string, sentCount, deliveredC
 	} else if failedCount > 0 {
 		status = "sent"
 	}
-	_, err := r.db.Exec(`
+	result, err := r.db.Exec(`
 		UPDATE sms_campaigns SET status=$1, sent_count=$2, delivered_count=$3,
-			failed_count=$4, cost=$5, updated_at=$6 WHERE id=$7
-	`, status, sentCount, deliveredCount, failedCount, cost, now, id)
-	return err
+			failed_count=$4, cost=$5, updated_at=$6 WHERE id=$7 AND org_id=$8
+	`, status, sentCount, deliveredCount, failedCount, cost, now, id, orgID)
+	return tenant.Affected(result, err)
 }
 
 // ===========================

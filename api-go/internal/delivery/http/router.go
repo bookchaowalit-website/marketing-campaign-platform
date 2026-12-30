@@ -14,7 +14,8 @@ import (
 
 // Router holds all handlers and sets up routes
 type Router struct {
-	engine *gin.Engine
+	engine      *gin.Engine
+	authService *service.AuthService
 }
 
 // NewRouter creates a new router with all handlers
@@ -48,8 +49,8 @@ func NewRouter(db *sql.DB) *Router {
 
 	// Get JWT secret
 	jwtSecret := os.Getenv("JWT_SECRET")
-	if jwtSecret == "" {
-		jwtSecret = "your-secret-key-change-in-production"
+	if err := service.CheckSigningKey(jwtSecret); err != nil {
+		log.Fatal(err)
 	}
 
 	// Get frontend URL for email links
@@ -146,13 +147,15 @@ func NewRouter(db *sql.DB) *Router {
 		extAffiliateService.RegisterIntegration(domain.PlatformTikTok, tiktokIntegration)
 	}
 
+	oauthStates := service.NewOAuthStates(jwtSecret)
+
 	// Initialize handlers
 	campaignHandler := NewCampaignHandler(campaignService)
 	dashboardHandler := NewDashboardHandler(dashboardService)
 	authHandler := NewAuthHandler(authService)
 	abTestHandler := NewABTestHandler(abTestService)
 	affiliateHandler := NewAffiliateHandler(affiliateService)
-	extAffiliateHandler := NewExternalAffiliateHandler(extAffiliateService)
+	extAffiliateHandler := NewExternalAffiliateHandler(extAffiliateService, oauthStates)
 	
 	// Initialize unified campaign handler
 	unifiedCampaignRepo := repository.NewUnifiedCampaignRepository(db)
@@ -162,7 +165,7 @@ func NewRouter(db *sql.DB) *Router {
 	// Initialize social handler (only if social service is available)
 	var socialHandler *SocialHandler
 	if socialPublishService != nil {
-		socialHandler = NewSocialHandler(socialPublishService)
+		socialHandler = NewSocialHandler(socialPublishService, oauthStates)
 	}
 
 	// Initialize marketing features services
@@ -524,7 +527,7 @@ func NewRouter(db *sql.DB) *Router {
 		v1.POST("/affiliates/track/conversion", affiliateHandler.TrackConversion)
 	}
 
-	return &Router{engine: engine}
+	return &Router{engine: engine, authService: authService}
 }
 
 // Run starts the HTTP server
@@ -536,6 +539,12 @@ func (r *Router) Run(port string) error {
 		}
 	}
 	return r.engine.Run(":" + port)
+}
+
+// AuthService returns the service that checks tokens and memberships, so the
+// gRPC server applies the same rules as the HTTP API.
+func (r *Router) AuthService() *service.AuthService {
+	return r.authService
 }
 
 // GetEngine returns the gin engine for testing

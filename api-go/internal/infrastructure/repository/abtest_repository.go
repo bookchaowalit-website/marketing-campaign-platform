@@ -1,10 +1,12 @@
 package repository
 
 import (
+	"context"
 	"database/sql"
 	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/infrastructure/tenant"
 )
 
 type abTestRepository struct {
@@ -19,8 +21,8 @@ func NewABTestRepository(db *sql.DB) domain.ABTestRepository {
 // Create inserts a new A/B test into the database
 func (r *abTestRepository) Create(test *domain.ABTest) error {
 	query := `
-		INSERT INTO ab_tests (id, user_id, campaign_id, name, variant, status, visitors, conversions, conversion_rate, confidence, start_date, end_date, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		INSERT INTO ab_tests (id, user_id, organization_id, campaign_id, name, variant, status, visitors, conversions, conversion_rate, confidence, start_date, end_date, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 	`
 	now := time.Now()
 	test.CreatedAt = now
@@ -31,10 +33,22 @@ func (r *abTestRepository) Create(test *domain.ABTest) error {
 		endDate = *test.EndDate
 	}
 
+	var userID, campaignID interface{}
+	if test.UserID != "" {
+		userID = test.UserID
+	}
+	if test.CampaignID != "" {
+		if err := tenant.RequireOwned(context.Background(), r.db, tenant.Campaigns, test.OrganizationID, test.CampaignID); err != nil {
+			return err
+		}
+		campaignID = test.CampaignID
+	}
+
 	_, err := r.db.Exec(query,
 		test.ID,
-		test.UserID,
-		test.CampaignID,
+		userID,
+		test.OrganizationID,
+		campaignID,
 		test.Name,
 		test.Variant,
 		test.Status,
@@ -51,18 +65,19 @@ func (r *abTestRepository) Create(test *domain.ABTest) error {
 }
 
 // GetByID retrieves an A/B test by ID
-func (r *abTestRepository) GetByID(id string) (*domain.ABTest, error) {
+func (r *abTestRepository) GetByID(organizationID, id string) (*domain.ABTest, error) {
 	query := `
-		SELECT id, user_id, campaign_id, name, variant, status, visitors, conversions, conversion_rate, confidence, start_date, end_date, created_at, updated_at
-		FROM ab_tests WHERE id = $1
+		SELECT id, user_id, organization_id, campaign_id, name, variant, status, visitors, conversions, conversion_rate, confidence, start_date, end_date, created_at, updated_at
+		FROM ab_tests WHERE id = $1 AND organization_id = $2
 	`
 	test := &domain.ABTest{}
 	var endDate sql.NullTime
-	var campaignID sql.NullString
+	var campaignID, userID sql.NullString
 
-	err := r.db.QueryRow(query, id).Scan(
+	err := r.db.QueryRow(query, id, organizationID).Scan(
 		&test.ID,
-		&test.UserID,
+		&userID,
+			&test.OrganizationID,
 		&campaignID,
 		&test.Name,
 		&test.Variant,
@@ -77,12 +92,13 @@ func (r *abTestRepository) GetByID(id string) (*domain.ABTest, error) {
 		&test.UpdatedAt,
 	)
 	if err != nil {
-		return nil, err
+		return nil, tenant.NotFound(err)
 	}
 
 	if endDate.Valid {
 		test.EndDate = &endDate.Time
 	}
+	test.UserID = userID.String
 	if campaignID.Valid {
 		test.CampaignID = campaignID.String
 	}
@@ -91,14 +107,14 @@ func (r *abTestRepository) GetByID(id string) (*domain.ABTest, error) {
 }
 
 // GetAll retrieves all A/B tests with pagination
-func (r *abTestRepository) GetAll(userID string, limit, offset int) ([]*domain.ABTest, error) {
+func (r *abTestRepository) GetAll(organizationID string, limit, offset int) ([]*domain.ABTest, error) {
 	query := `
-		SELECT id, user_id, campaign_id, name, variant, status, visitors, conversions, conversion_rate, confidence, start_date, end_date, created_at, updated_at
-		FROM ab_tests WHERE user_id = $1
+		SELECT id, user_id, organization_id, campaign_id, name, variant, status, visitors, conversions, conversion_rate, confidence, start_date, end_date, created_at, updated_at
+		FROM ab_tests WHERE organization_id = $1
 		ORDER BY created_at DESC
 		LIMIT $2 OFFSET $3
 	`
-	rows, err := r.db.Query(query, userID, limit, offset)
+	rows, err := r.db.Query(query, organizationID, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -108,11 +124,12 @@ func (r *abTestRepository) GetAll(userID string, limit, offset int) ([]*domain.A
 	for rows.Next() {
 		test := &domain.ABTest{}
 		var endDate sql.NullTime
-		var campaignID sql.NullString
+		var campaignID, userID sql.NullString
 
 		err := rows.Scan(
 			&test.ID,
-			&test.UserID,
+			&userID,
+			&test.OrganizationID,
 			&campaignID,
 			&test.Name,
 			&test.Variant,
@@ -133,6 +150,7 @@ func (r *abTestRepository) GetAll(userID string, limit, offset int) ([]*domain.A
 		if endDate.Valid {
 			test.EndDate = &endDate.Time
 		}
+		test.UserID = userID.String
 		if campaignID.Valid {
 			test.CampaignID = campaignID.String
 		}
@@ -148,7 +166,7 @@ func (r *abTestRepository) Update(test *domain.ABTest) error {
 	query := `
 		UPDATE ab_tests
 		SET name = $1, status = $2, visitors = $3, conversions = $4, conversion_rate = $5, confidence = $6, end_date = $7, updated_at = $8
-		WHERE id = $9
+		WHERE id = $9 AND organization_id = $10
 	`
 	test.UpdatedAt = time.Now()
 
@@ -157,7 +175,7 @@ func (r *abTestRepository) Update(test *domain.ABTest) error {
 		endDate = *test.EndDate
 	}
 
-	_, err := r.db.Exec(query,
+	result, err := r.db.Exec(query,
 		test.Name,
 		test.Status,
 		test.Visitors,
@@ -167,25 +185,25 @@ func (r *abTestRepository) Update(test *domain.ABTest) error {
 		endDate,
 		test.UpdatedAt,
 		test.ID,
+		test.OrganizationID,
 	)
-	return err
+	return tenant.Affected(result, err)
 }
 
 // Delete deletes an A/B test
-func (r *abTestRepository) Delete(id string) error {
-	query := `DELETE FROM ab_tests WHERE id = $1`
-	_, err := r.db.Exec(query, id)
-	return err
+func (r *abTestRepository) Delete(organizationID, id string) error {
+	query := `DELETE FROM ab_tests WHERE id = $1 AND organization_id = $2`
+	return tenant.Affected(r.db.Exec(query, id, organizationID))
 }
 
 // GetByStatus retrieves A/B tests by status
-func (r *abTestRepository) GetByStatus(userID, status string) ([]*domain.ABTest, error) {
+func (r *abTestRepository) GetByStatus(organizationID, status string) ([]*domain.ABTest, error) {
 	query := `
-		SELECT id, user_id, campaign_id, name, variant, status, visitors, conversions, conversion_rate, confidence, start_date, end_date, created_at, updated_at
-		FROM ab_tests WHERE user_id = $1 AND status = $2
+		SELECT id, user_id, organization_id, campaign_id, name, variant, status, visitors, conversions, conversion_rate, confidence, start_date, end_date, created_at, updated_at
+		FROM ab_tests WHERE organization_id = $1 AND status = $2
 		ORDER BY created_at DESC
 	`
-	rows, err := r.db.Query(query, userID, status)
+	rows, err := r.db.Query(query, organizationID, status)
 	if err != nil {
 		return nil, err
 	}
@@ -195,11 +213,12 @@ func (r *abTestRepository) GetByStatus(userID, status string) ([]*domain.ABTest,
 	for rows.Next() {
 		test := &domain.ABTest{}
 		var endDate sql.NullTime
-		var campaignID sql.NullString
+		var campaignID, userID sql.NullString
 
 		err := rows.Scan(
 			&test.ID,
-			&test.UserID,
+			&userID,
+			&test.OrganizationID,
 			&campaignID,
 			&test.Name,
 			&test.Variant,
@@ -220,6 +239,7 @@ func (r *abTestRepository) GetByStatus(userID, status string) ([]*domain.ABTest,
 		if endDate.Valid {
 			test.EndDate = &endDate.Time
 		}
+		test.UserID = userID.String
 		if campaignID.Valid {
 			test.CampaignID = campaignID.String
 		}

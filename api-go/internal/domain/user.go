@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // User represents a user entity
 type User struct {
@@ -17,7 +20,12 @@ type User struct {
 
 // UserRepository defines the interface for user repository
 type UserRepository interface {
+	// Create stores the user together with their own organization and an owner
+	// membership, all or nothing.
 	Create(user *User) error
+	// GetOrganizationID returns the organization the user works in, or
+	// ErrNoOrganization when they have no active membership.
+	GetOrganizationID(ctx context.Context, userID string) (string, error)
 	GetByID(id string) (*User, error)
 	GetByEmail(email string) (*User, error)
 	Update(user *User) error

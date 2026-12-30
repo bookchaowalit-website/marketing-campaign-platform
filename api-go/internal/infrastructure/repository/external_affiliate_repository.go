@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/infrastructure/tenant"
 )
 
 // externalAffiliateAccountRepository implements domain.ExternalAffiliateAccountRepository
@@ -66,22 +67,28 @@ func (r *externalAffiliateAccountRepository) Create(ctx context.Context, account
 	return err
 }
 
-// GetByID retrieves an external affiliate account by ID
-func (r *externalAffiliateAccountRepository) GetByID(ctx context.Context, id string) (*domain.ExternalAffiliateAccount, error) {
-	query := `
-		SELECT id, user_id, organization_id, platform, platform_account_id, platform_account_name,
-			platform_username, status, api_key, api_secret, access_token, refresh_token,
-			token_expires_at, auto_sync, sync_interval_minutes, last_sync_at, last_sync_status,
-			last_sync_error, total_earnings, total_orders, total_clicks, total_products,
-			pending_commission, created_at, updated_at
-		FROM external_affiliate_accounts WHERE id = $1
-	`
+// externalAccountColumns is the column list that scanExternalAccount reads, in its
+// order: the account with its credentials.
+const externalAccountColumns = "id, user_id, organization_id, platform, platform_account_id, platform_account_name, " +
+	"platform_username, status, api_key, api_secret, access_token, refresh_token, " +
+	"token_expires_at, auto_sync, sync_interval_minutes, last_sync_at, last_sync_status, " +
+	"last_sync_error, total_earnings, total_orders, total_clicks, total_products, " +
+	"pending_commission, created_at, updated_at"
 
+// externalAccountListColumns is what scanExternalAccountSummary reads: the same
+// account without credentials and token expiry.
+const externalAccountListColumns = "id, user_id, organization_id, platform, platform_account_id, platform_account_name, " +
+	"platform_username, status, auto_sync, sync_interval_minutes, last_sync_at, last_sync_status, " +
+	"last_sync_error, total_earnings, total_orders, total_clicks, total_products, " +
+	"pending_commission, created_at, updated_at"
+
+// scanExternalAccount reads one row of externalAccountColumns.
+func scanExternalAccount(row rowScanner) (*domain.ExternalAffiliateAccount, error) {
 	account := &domain.ExternalAffiliateAccount{}
 	var lastSyncAt, tokenExpiresAt sql.NullTime
 	var lastSyncError sql.NullString
 
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
+	err := row.Scan(
 		&account.ID,
 		&account.UserID,
 		&account.OrganizationID,
@@ -108,7 +115,6 @@ func (r *externalAffiliateAccountRepository) GetByID(ctx context.Context, id str
 		&account.CreatedAt,
 		&account.UpdatedAt,
 	)
-
 	if err != nil {
 		return nil, err
 	}
@@ -121,191 +127,84 @@ func (r *externalAffiliateAccountRepository) GetByID(ctx context.Context, id str
 	}
 	if lastSyncError.Valid {
 		account.LastSyncError = lastSyncError.String
+	}
+
+	return account, nil
+}
+
+// scanExternalAccountSummary reads one row of externalAccountListColumns.
+func scanExternalAccountSummary(row rowScanner) (*domain.ExternalAffiliateAccount, error) {
+	account := &domain.ExternalAffiliateAccount{}
+	var lastSyncAt sql.NullTime
+	var lastSyncError sql.NullString
+
+	err := row.Scan(
+		&account.ID,
+		&account.UserID,
+		&account.OrganizationID,
+		&account.Platform,
+		&account.PlatformAccountID,
+		&account.PlatformAccountName,
+		&account.PlatformUsername,
+		&account.Status,
+		&account.AutoSync,
+		&account.SyncIntervalMins,
+		&lastSyncAt,
+		&account.LastSyncStatus,
+		&lastSyncError,
+		&account.TotalEarnings,
+		&account.TotalOrders,
+		&account.TotalClicks,
+		&account.TotalProducts,
+		&account.PendingCommission,
+		&account.CreatedAt,
+		&account.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	if lastSyncAt.Valid {
+		account.LastSyncAt = &lastSyncAt.Time
+	}
+	if lastSyncError.Valid {
+		account.LastSyncError = lastSyncError.String
+	}
+
+	return account, nil
+}
+
+// GetByID retrieves an external affiliate account by ID
+func (r *externalAffiliateAccountRepository) GetByID(ctx context.Context, organizationID, id string) (*domain.ExternalAffiliateAccount, error) {
+	query := "SELECT " + externalAccountColumns + " FROM external_affiliate_accounts WHERE id = $1 AND organization_id = $2"
+
+	account, err := scanExternalAccount(r.db.QueryRowContext(ctx, query, id, organizationID))
+	if err != nil {
+		return nil, tenant.NotFound(err)
 	}
 
 	return account, nil
 }
 
 // GetByUserIDAndPlatform retrieves an external affiliate account by user ID and platform
-func (r *externalAffiliateAccountRepository) GetByUserIDAndPlatform(ctx context.Context, userID string, platform domain.Platform) (*domain.ExternalAffiliateAccount, error) {
-	query := `
-		SELECT id, user_id, organization_id, platform, platform_account_id, platform_account_name,
-			platform_username, status, api_key, api_secret, access_token, refresh_token,
-			token_expires_at, auto_sync, sync_interval_minutes, last_sync_at, last_sync_status,
-			last_sync_error, total_earnings, total_orders, total_clicks, total_products,
-			pending_commission, created_at, updated_at
-		FROM external_affiliate_accounts WHERE user_id = $1 AND platform = $2
-	`
+func (r *externalAffiliateAccountRepository) GetByUserIDAndPlatform(ctx context.Context, organizationID, userID string, platform domain.Platform) (*domain.ExternalAffiliateAccount, error) {
+	query := "SELECT " + externalAccountColumns + " FROM external_affiliate_accounts WHERE user_id = $1 AND platform = $2 AND organization_id = $3"
 
-	account := &domain.ExternalAffiliateAccount{}
-	var lastSyncAt, tokenExpiresAt sql.NullTime
-	var lastSyncError sql.NullString
-
-	err := r.db.QueryRowContext(ctx, query, userID, platform).Scan(
-		&account.ID,
-		&account.UserID,
-		&account.OrganizationID,
-		&account.Platform,
-		&account.PlatformAccountID,
-		&account.PlatformAccountName,
-		&account.PlatformUsername,
-		&account.Status,
-		&account.APIKey,
-		&account.APISecret,
-		&account.AccessToken,
-		&account.RefreshToken,
-		&tokenExpiresAt,
-		&account.AutoSync,
-		&account.SyncIntervalMins,
-		&lastSyncAt,
-		&account.LastSyncStatus,
-		&lastSyncError,
-		&account.TotalEarnings,
-		&account.TotalOrders,
-		&account.TotalClicks,
-		&account.TotalProducts,
-		&account.PendingCommission,
-		&account.CreatedAt,
-		&account.UpdatedAt,
-	)
-
-	if err != nil {
-		return nil, err
-	}
-
-	if lastSyncAt.Valid {
-		account.LastSyncAt = &lastSyncAt.Time
-	}
-	if tokenExpiresAt.Valid {
-		account.TokenExpiresAt = &tokenExpiresAt.Time
-	}
-	if lastSyncError.Valid {
-		account.LastSyncError = lastSyncError.String
-	}
-
-	return account, nil
+	return scanExternalAccount(r.db.QueryRowContext(ctx, query, userID, platform, organizationID))
 }
 
 // GetAllByUserID retrieves all external affiliate accounts for a user
-func (r *externalAffiliateAccountRepository) GetAllByUserID(ctx context.Context, userID string) ([]*domain.ExternalAffiliateAccount, error) {
-	query := `
-		SELECT id, user_id, organization_id, platform, platform_account_id, platform_account_name,
-			platform_username, status, auto_sync, sync_interval_minutes, last_sync_at, last_sync_status,
-			last_sync_error, total_earnings, total_orders, total_clicks, total_products,
-			pending_commission, created_at, updated_at
-		FROM external_affiliate_accounts WHERE user_id = $1 ORDER BY created_at DESC
-	`
+func (r *externalAffiliateAccountRepository) GetAllByUserID(ctx context.Context, organizationID, userID string) ([]*domain.ExternalAffiliateAccount, error) {
+	query := "SELECT " + externalAccountListColumns + " FROM external_affiliate_accounts WHERE user_id = $1 AND organization_id = $2 ORDER BY created_at DESC"
 
-	rows, err := r.db.QueryContext(ctx, query, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	accounts := make([]*domain.ExternalAffiliateAccount, 0)
-	for rows.Next() {
-		account := &domain.ExternalAffiliateAccount{}
-		var lastSyncAt sql.NullTime
-		var lastSyncError sql.NullString
-
-		err := rows.Scan(
-			&account.ID,
-			&account.UserID,
-			&account.OrganizationID,
-			&account.Platform,
-			&account.PlatformAccountID,
-			&account.PlatformAccountName,
-			&account.PlatformUsername,
-			&account.Status,
-			&account.AutoSync,
-			&account.SyncIntervalMins,
-			&lastSyncAt,
-			&account.LastSyncStatus,
-			&lastSyncError,
-			&account.TotalEarnings,
-			&account.TotalOrders,
-			&account.TotalClicks,
-			&account.TotalProducts,
-			&account.PendingCommission,
-			&account.CreatedAt,
-			&account.UpdatedAt,
-		)
-		if err != nil {
-			return nil, err
-		}
-
-		if lastSyncAt.Valid {
-			account.LastSyncAt = &lastSyncAt.Time
-		}
-		if lastSyncError.Valid {
-			account.LastSyncError = lastSyncError.String
-		}
-
-		accounts = append(accounts, account)
-	}
-
-	return accounts, rows.Err()
+	return queryRows(ctx, r.db, scanExternalAccountSummary, query, userID, organizationID)
 }
 
 // GetAllByOrganizationID retrieves all external affiliate accounts for an organization
 func (r *externalAffiliateAccountRepository) GetAllByOrganizationID(ctx context.Context, organizationID string) ([]*domain.ExternalAffiliateAccount, error) {
-	query := `
-		SELECT id, user_id, organization_id, platform, platform_account_id, platform_account_name,
-			platform_username, status, auto_sync, sync_interval_minutes, last_sync_at, last_sync_status,
-			last_sync_error, total_earnings, total_orders, total_clicks, total_products,
-			pending_commission, created_at, updated_at
-		FROM external_affiliate_accounts WHERE organization_id = $1 ORDER BY created_at DESC
-	`
+	query := "SELECT " + externalAccountListColumns + " FROM external_affiliate_accounts WHERE organization_id = $1 ORDER BY created_at DESC"
 
-	rows, err := r.db.QueryContext(ctx, query, organizationID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	accounts := make([]*domain.ExternalAffiliateAccount, 0)
-	for rows.Next() {
-		account := &domain.ExternalAffiliateAccount{}
-		var lastSyncAt sql.NullTime
-		var lastSyncError sql.NullString
-
-		err := rows.Scan(
-			&account.ID,
-			&account.UserID,
-			&account.OrganizationID,
-			&account.Platform,
-			&account.PlatformAccountID,
-			&account.PlatformAccountName,
-			&account.PlatformUsername,
-			&account.Status,
-			&account.AutoSync,
-			&account.SyncIntervalMins,
-			&lastSyncAt,
-			&account.LastSyncStatus,
-			&lastSyncError,
-			&account.TotalEarnings,
-			&account.TotalOrders,
-			&account.TotalClicks,
-			&account.TotalProducts,
-			&account.PendingCommission,
-			&account.CreatedAt,
-			&account.UpdatedAt,
-		)
-		if err != nil {
-			return nil, err
-		}
-
-		if lastSyncAt.Valid {
-			account.LastSyncAt = &lastSyncAt.Time
-		}
-		if lastSyncError.Valid {
-			account.LastSyncError = lastSyncError.String
-		}
-
-		accounts = append(accounts, account)
-	}
-
-	return accounts, rows.Err()
+	return queryRows(ctx, r.db, scanExternalAccountSummary, query, organizationID)
 }
 
 // Update updates an external affiliate account
@@ -380,8 +279,7 @@ func (r *externalAffiliateAccountRepository) UpdateStats(ctx context.Context, id
 }
 
 // Delete deletes an external affiliate account
-func (r *externalAffiliateAccountRepository) Delete(ctx context.Context, id string) error {
-	query := `DELETE FROM external_affiliate_accounts WHERE id = $1`
-	_, err := r.db.ExecContext(ctx, query, id)
-	return err
+func (r *externalAffiliateAccountRepository) Delete(ctx context.Context, organizationID, id string) error {
+	query := `DELETE FROM external_affiliate_accounts WHERE id = $1 AND organization_id = $2`
+	return tenant.Affected(r.db.ExecContext(ctx, query, id, organizationID))
 }

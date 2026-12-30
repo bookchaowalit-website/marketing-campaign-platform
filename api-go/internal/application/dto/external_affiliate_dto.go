@@ -10,6 +10,7 @@ type ConnectPlatformRequest struct {
 	PlatformAccountID string `json:"platform_account_id,omitempty"`
 	PlatformUsername  string `json:"platform_username,omitempty"`
 	AuthorizationCode string `json:"authorization_code,omitempty"` // For OAuth flows
+	State             string `json:"state,omitempty"`              // Required with AuthorizationCode
 }
 
 // SyncAccountRequest represents a request to sync an account

@@ -59,25 +59,3 @@ class SEOAuditResponse(BaseModel):
     issues: List[SEOAuditIssue]
     metrics: SEOMetrics
     recommendations: List[str]
-
-
-class BacklinkAnalysis(BaseModel):
-    """Schema for backlink analysis"""
-    source_domain: str
-    source_url: str
-    target_url: str
-    anchor_text: str
-    domain_authority: int
-    page_authority: int
-    follow: bool
-    first_seen: datetime
-
-
-class DomainComparison(BaseModel):
-    """Schema for domain comparison"""
-    domain: str
-    organic_traffic: int
-    keywords: int
-    avg_position: float
-    domain_authority: int
-    market_share: float

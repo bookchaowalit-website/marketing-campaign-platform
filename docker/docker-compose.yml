@@ -32,7 +32,7 @@ services:
       DATABASE_URL: postgresql://postgres:postgres@db:5432/marketing_saas?sslmode=disable
       PYTHON_API_URL: http://api-python:8081
       GRPC_PORT: 9091
-      JWT_SECRET: your-production-secret-change-me
+      JWT_SECRET: ${JWT_SECRET:-} # both APIs stop at once without it
       LOG_LEVEL: info
     ports:
       - "8080:8080"
@@ -55,6 +55,7 @@ services:
       DATABASE_URL: postgresql://postgres:postgres@db:5432/marketing_saas?sslmode=disable
       GO_API_URL: http://api-go:8080
       GRPC_SERVER_URL: api-go:9090
+      JWT_SECRET: ${JWT_SECRET:-}
       LOG_LEVEL: info
     ports:
       - "8081:8081"

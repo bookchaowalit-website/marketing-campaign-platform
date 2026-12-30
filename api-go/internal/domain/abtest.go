@@ -6,6 +6,7 @@ import "time"
 type ABTest struct {
 	ID             string     `json:"id"`
 	UserID         string     `json:"user_id"`
+	OrganizationID string     `json:"organization_id"`
 	CampaignID     string     `json:"campaign_id,omitempty"`
 	Name           string     `json:"name"`
 	Variant        string     `json:"variant"` // A or B
@@ -21,11 +22,13 @@ type ABTest struct {
 }
 
 // ABTestRepository defines the interface for A/B test repository
+//
+// Tests are shared inside an organization, like the campaigns they measure.
 type ABTestRepository interface {
 	Create(test *ABTest) error
-	GetByID(id string) (*ABTest, error)
-	GetAll(userID string, limit, offset int) ([]*ABTest, error)
+	GetByID(organizationID, id string) (*ABTest, error)
+	GetAll(organizationID string, limit, offset int) ([]*ABTest, error)
 	Update(test *ABTest) error
-	Delete(id string) error
-	GetByStatus(userID, status string) ([]*ABTest, error)
+	Delete(organizationID, id string) error
+	GetByStatus(organizationID, status string) ([]*ABTest, error)
 }

@@ -23,7 +23,8 @@ sequenceDiagram
   W->>G: /api/v1/campaigns
   G->>DB: SELECT token_blacklist by sha256
   G->>G: ValidateToken, set user_id, email, role
-  G->>DB: SELECT campaigns WHERE organization_id = defaultOrganizationID
+  G->>DB: SELECT organization from organization_members, 403 if none
+  G->>DB: SELECT campaigns WHERE organization_id = the caller's
   G-->>U: 200 campaigns, total
   Note over U,G: Any 401 makes the axios interceptor clear tokens and go to /login
   U->>W: on mount POST /api/go/v1/auth/refresh

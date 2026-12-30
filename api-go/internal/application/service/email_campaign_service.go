@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/infrastructure/tenant"
+	"github.com/lib/pq"
 	"github.com/google/uuid"
 )
 
@@ -74,17 +76,17 @@ type CreateABTestRequest struct {
 // ===========================
 
 // SendEmailCampaign sends an email campaign to all subscribers in linked lists
-func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, campaignID string) error {
+func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, orgID, campaignID string) error {
 	// Get campaign
 	var campaign domain.EmailCampaign
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, organization_id, name, subject, preview_text, from_name, from_email, reply_to,
-			template_id, html_content, text_content, campaign_type, status, recipient_count,
+		SELECT id, organization_id, name, subject, COALESCE(preview_text, ''), COALESCE(from_name, ''), COALESCE(from_email, ''), COALESCE(reply_to, ''),
+			COALESCE(template_id::text, ''), COALESCE(html_content, ''), COALESCE(text_content, ''), campaign_type, status, recipient_count,
 			sent_count, delivered_count, opened_count, clicked_count, bounced_count,
 			unsubscribed_count, complained_count, open_rate, click_rate, bounce_rate, unsubscribe_rate,
-			schedule_time, sent_at, tracking_enabled, google_analytics, utm_source, utm_medium, utm_campaign
-		FROM email_campaigns WHERE id = $1
-	`, campaignID).Scan(
+			schedule_time, sent_at, tracking_enabled, google_analytics, COALESCE(utm_source, ''), COALESCE(utm_medium, ''), COALESCE(utm_campaign, '')
+		FROM email_campaigns WHERE id = $1 AND organization_id = $2
+	`, campaignID, orgID).Scan(
 		&campaign.ID, &campaign.OrganizationID, &campaign.Name, &campaign.Subject,
 		&campaign.PreviewText, &campaign.FromName, &campaign.FromEmail, &campaign.ReplyTo,
 		&campaign.TemplateID, &campaign.HTMLContent, &campaign.TextContent, &campaign.CampaignType,
@@ -96,7 +98,7 @@ func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, campaignID
 		&campaign.GoogleAnalytics, &campaign.UTMSource, &campaign.UTMMedium, &campaign.UTMCampaign,
 	)
 	if err != nil {
-		return fmt.Errorf("campaign not found: %w", err)
+		return fmt.Errorf("campaign: %w", tenant.NotFound(err))
 	}
 
 	if campaign.Status != "draft" && campaign.Status != "scheduled" {
@@ -108,8 +110,8 @@ func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, campaignID
 		SELECT ecl.list_id, el.name
 		FROM email_campaign_lists ecl
 		JOIN email_lists el ON ecl.list_id = el.id
-		WHERE ecl.campaign_id = $1
-	`, campaignID)
+		WHERE ecl.campaign_id = $1 AND el.organization_id = $2
+	`, campaignID, orgID)
 	if err != nil {
 		return fmt.Errorf("failed to get campaign lists: %w", err)
 	}
@@ -138,11 +140,11 @@ func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, campaignID
 
 	// Get all active subscribers from the linked lists (deduplicated)
 	subscriberRows, err := s.db.QueryContext(ctx, `
-		SELECT DISTINCT es.id, es.email, es.first_name, es.last_name
+		SELECT DISTINCT es.id, es.email, COALESCE(es.first_name, ''), COALESCE(es.last_name, '')
 		FROM email_subscribers es
 		JOIN email_list_subscribers els ON es.id = els.subscriber_id
-		WHERE els.list_id = ANY($1) AND es.status = 'active'
-	`, listIDs)
+		WHERE els.list_id = ANY($1) AND es.status = 'active' AND es.organization_id = $2
+	`, pq.Array(listIDs), orgID)
 	if err != nil {
 		s.db.ExecContext(ctx, `UPDATE email_campaigns SET status = 'failed', updated_at = NOW() WHERE id = $1`, campaignID)
 		return fmt.Errorf("failed to get subscribers: %w", err)
@@ -251,7 +253,24 @@ func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, campaignID
 // TRACK EMAIL EVENT
 // ===========================
 
-// TrackEmailEvent tracks an email event (open, click, bounce, unsubscribe)
+// TrackOrganizationEmailEvent tracks an event that a signed-in user reports, so
+// the send must belong to that user's organization.
+func (s *EmailCampaignService) TrackOrganizationEmailEvent(ctx context.Context, orgID, sendID, eventType string, metadata map[string]string) error {
+	var one int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT 1 FROM email_sends es
+		JOIN email_campaigns ec ON ec.id = es.campaign_id
+		WHERE es.id = $1 AND ec.organization_id = $2
+	`, sendID, orgID).Scan(&one)
+	if err != nil {
+		return fmt.Errorf("send record: %w", tenant.NotFound(err))
+	}
+	return s.TrackEmailEvent(ctx, sendID, eventType, metadata)
+}
+
+// TrackEmailEvent tracks an email event (open, click, bounce, unsubscribe). The
+// tracking pixel and link are public, so the organization comes from the send
+// record and never from the request.
 func (s *EmailCampaignService) TrackEmailEvent(ctx context.Context, sendID string, eventType string, metadata map[string]string) error {
 	// Get the send record
 	var campaignID, subscriberID, currentStatus string
@@ -267,7 +286,7 @@ func (s *EmailCampaignService) TrackEmailEvent(ctx context.Context, sendID strin
 	err = s.db.QueryRowContext(ctx, `
 		SELECT ec.organization_id, es.email
 		FROM email_campaigns ec
-		JOIN email_subscribers es ON es.id = $1
+		JOIN email_subscribers es ON es.id = $1 AND es.organization_id = ec.organization_id
 		WHERE ec.id = $2
 	`, subscriberID, campaignID).Scan(&orgID, &email)
 	if err != nil {
@@ -360,7 +379,7 @@ func (s *EmailCampaignService) updateCampaignCounters(ctx context.Context, campa
 // ===========================
 
 // GetCampaignAnalytics returns analytics data for a campaign
-func (s *EmailCampaignService) GetCampaignAnalytics(ctx context.Context, campaignID string) (*CampaignAnalytics, error) {
+func (s *EmailCampaignService) GetCampaignAnalytics(ctx context.Context, orgID, campaignID string) (*CampaignAnalytics, error) {
 	var analytics CampaignAnalytics
 
 	err := s.db.QueryRowContext(ctx, `
@@ -371,8 +390,8 @@ func (s *EmailCampaignService) GetCampaignAnalytics(ctx context.Context, campaig
 			COALESCE(complained_count, 0),
 			COALESCE(open_rate, 0), COALESCE(click_rate, 0),
 			COALESCE(bounce_rate, 0), COALESCE(unsubscribe_rate, 0)
-		FROM email_campaigns WHERE id = $1
-	`, campaignID).Scan(
+		FROM email_campaigns WHERE id = $1 AND organization_id = $2
+	`, campaignID, orgID).Scan(
 		&analytics.CampaignID, &analytics.CampaignName, &analytics.Status,
 		&analytics.TotalSent, &analytics.Delivered,
 		&analytics.Opened, &analytics.Clicked,
@@ -382,7 +401,7 @@ func (s *EmailCampaignService) GetCampaignAnalytics(ctx context.Context, campaig
 		&analytics.BounceRate, &analytics.UnsubscribeRate,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("campaign not found: %w", err)
+		return nil, fmt.Errorf("campaign: %w", tenant.NotFound(err))
 	}
 
 	// Also get pending count from email_sends
@@ -401,16 +420,16 @@ func (s *EmailCampaignService) GetCampaignAnalytics(ctx context.Context, campaig
 // ===========================
 
 // CreateABTest creates an A/B test between two campaigns
-func (s *EmailCampaignService) CreateABTest(ctx context.Context, req CreateABTestRequest) (*ABTest, error) {
+func (s *EmailCampaignService) CreateABTest(ctx context.Context, orgID string, req CreateABTestRequest) (*ABTest, error) {
 	// Validate campaigns exist and are in draft status
-	var statusA, statusB string
-	err := s.db.QueryRowContext(ctx, `SELECT status FROM email_campaigns WHERE id = $1`, req.CampaignIDA).Scan(&statusA)
+	var statusA, statusB, nameA, nameB string
+	err := s.db.QueryRowContext(ctx, `SELECT status, name FROM email_campaigns WHERE id = $1 AND organization_id = $2`, req.CampaignIDA, orgID).Scan(&statusA, &nameA)
 	if err != nil {
-		return nil, fmt.Errorf("campaign A not found: %w", err)
+		return nil, fmt.Errorf("campaign A: %w", tenant.NotFound(err))
 	}
-	err = s.db.QueryRowContext(ctx, `SELECT status FROM email_campaigns WHERE id = $1`, req.CampaignIDB).Scan(&statusB)
+	err = s.db.QueryRowContext(ctx, `SELECT status, name FROM email_campaigns WHERE id = $1 AND organization_id = $2`, req.CampaignIDB, orgID).Scan(&statusB, &nameB)
 	if err != nil {
-		return nil, fmt.Errorf("campaign B not found: %w", err)
+		return nil, fmt.Errorf("campaign B: %w", tenant.NotFound(err))
 	}
 
 	if statusA != "draft" || statusB != "draft" {
@@ -430,16 +449,14 @@ func (s *EmailCampaignService) CreateABTest(ctx context.Context, req CreateABTes
 		ID:                uuid.New().String(),
 		CampaignIDA:       req.CampaignIDA,
 		CampaignIDB:       req.CampaignIDB,
+		CampaignNameA:     nameA,
+		CampaignNameB:     nameB,
 		Status:            "running",
 		TestMetric:        testMetric,
 		SampleSizePercent: sampleSize,
 		StartedAt:         time.Now(),
 		CreatedAt:         time.Now(),
 	}
-
-	// Get campaign names
-	s.db.QueryRowContext(ctx, `SELECT name FROM email_campaigns WHERE id = $1`, req.CampaignIDA).Scan(&abTest.CampaignNameA)
-	s.db.QueryRowContext(ctx, `SELECT name FROM email_campaigns WHERE id = $1`, req.CampaignIDB).Scan(&abTest.CampaignNameB)
 
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO email_campaign_ab_tests (id, campaign_id_a, campaign_id_b, status, test_metric, sample_size_percent, started_at, created_at, updated_at)
@@ -461,7 +478,7 @@ func (s *EmailCampaignService) ListABTests(ctx context.Context, orgID string) ([
 		FROM email_campaign_ab_tests abt
 		JOIN email_campaigns ca ON abt.campaign_id_a = ca.id
 		JOIN email_campaigns cb ON abt.campaign_id_b = cb.id
-		WHERE ca.organization_id = $1
+		WHERE ca.organization_id = $1 AND cb.organization_id = $1
 		ORDER BY abt.created_at DESC
 	`
 	rows, err := s.db.QueryContext(ctx, query, orgID)
@@ -485,19 +502,21 @@ func (s *EmailCampaignService) ListABTests(ctx context.Context, orgID string) ([
 }
 
 // CompleteABTest analyzes the results and declares a winner
-func (s *EmailCampaignService) CompleteABTest(ctx context.Context, testID string) (*ABTest, error) {
+func (s *EmailCampaignService) CompleteABTest(ctx context.Context, orgID, testID string) (*ABTest, error) {
 	var abTest ABTest
 	err := s.db.QueryRowContext(ctx, `
 		SELECT id, campaign_id_a, campaign_id_b, status, winner, test_metric,
 			sample_size_percent, started_at, completed_at, created_at
-		FROM email_campaign_ab_tests WHERE id = $1
-	`, testID).Scan(
+		FROM email_campaign_ab_tests abt WHERE abt.id = $1
+			AND EXISTS (SELECT 1 FROM email_campaigns WHERE id = abt.campaign_id_a AND organization_id = $2)
+			AND EXISTS (SELECT 1 FROM email_campaigns WHERE id = abt.campaign_id_b AND organization_id = $2)
+	`, testID, orgID).Scan(
 		&abTest.ID, &abTest.CampaignIDA, &abTest.CampaignIDB, &abTest.Status,
 		&abTest.Winner, &abTest.TestMetric, &abTest.SampleSizePercent,
 		&abTest.StartedAt, &abTest.CompletedAt, &abTest.CreatedAt,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("A/B test not found: %w", err)
+		return nil, fmt.Errorf("A/B test: %w", tenant.NotFound(err))
 	}
 
 	if abTest.Status == "completed" {
@@ -601,14 +620,16 @@ func (s *EmailCampaignService) CompleteABTest(ctx context.Context, testID string
 }
 
 // SendABTestSample sends the A/B test to a random sample of subscribers
-func (s *EmailCampaignService) SendABTestSample(ctx context.Context, testID string) error {
+func (s *EmailCampaignService) SendABTestSample(ctx context.Context, orgID, testID string) error {
 	var abTest ABTest
 	err := s.db.QueryRowContext(ctx, `
 		SELECT campaign_id_a, campaign_id_b, sample_size_percent, status
-		FROM email_campaign_ab_tests WHERE id = $1
-	`, testID).Scan(&abTest.CampaignIDA, &abTest.CampaignIDB, &abTest.SampleSizePercent, &abTest.Status)
+		FROM email_campaign_ab_tests abt WHERE abt.id = $1
+			AND EXISTS (SELECT 1 FROM email_campaigns WHERE id = abt.campaign_id_a AND organization_id = $2)
+			AND EXISTS (SELECT 1 FROM email_campaigns WHERE id = abt.campaign_id_b AND organization_id = $2)
+	`, testID, orgID).Scan(&abTest.CampaignIDA, &abTest.CampaignIDB, &abTest.SampleSizePercent, &abTest.Status)
 	if err != nil {
-		return fmt.Errorf("A/B test not found: %w", err)
+		return fmt.Errorf("A/B test: %w", tenant.NotFound(err))
 	}
 
 	if abTest.Status != "running" {
@@ -651,8 +672,8 @@ func (s *EmailCampaignService) SendABTestSample(ctx context.Context, testID stri
 		SELECT DISTINCT es.id, es.email, es.first_name, es.last_name
 		FROM email_subscribers es
 		JOIN email_list_subscribers els ON es.id = els.subscriber_id
-		WHERE els.list_id = ANY($1) AND es.status = 'active'
-	`, listIDs)
+		WHERE els.list_id = ANY($1) AND es.status = 'active' AND es.organization_id = $2
+	`, pq.Array(listIDs), orgID)
 	if err != nil {
 		return fmt.Errorf("failed to get subscribers: %w", err)
 	}

@@ -67,10 +67,10 @@ Sources: `specs/001-next16-ci-sentry/spec.md` §3, `PRODUCT.md` §Main user flow
 | ไม่มีใน spec: build marker for deploy smoke | `web/src/app/api/health/route.ts`, `scripts/deploy-smoke.sh` | `web/tests/health.test.ts` | `8e1d0f7`, `60379ea` (ยังไม่เคยรันจริง) |
 | PRODUCT flow 1 register → JWT → authenticated request | `auth_service.go`, `auth_handler.go`, `middleware.go` | `auth_campaign_test.go` (7 top-level tests) | `8937ac2` |
 | PRODUCT flow 2 SEO response unwrap | `web/src/app/(dashboard)/seo/page.tsx`, `api-python/app/api/seo.py` | **gap**: ไม่มี test | `ddd9fb8` |
-| PRODUCT flow 3 campaigns / affiliates / email / social via Go | handlers ใน `api-go/internal/delivery/http/` | campaign create เท่านั้น; affiliates/email/social **gap** | `b934a69` |
-| PRODUCT Next improvement 1: org in JWT | — | — | ยังไม่ทำ |
+| PRODUCT flow 3 campaigns / affiliates / email / social via Go | handlers ใน `api-go/internal/delivery/http/` | campaign create; การแยก org ทุก route (`tenant_isolation_test.go`); พฤติกรรมอื่นของ affiliates/email/social **gap** | `b934a69` |
+| Tenant isolation | `middleware.go`, `organization.go`, `grpc/auth.go`, `017_tenant_isolation.up.sql`, `api-python/app/core/auth.py` | `tenant_isolation_test.go`, `tenant_membership_test.go`, `grpc/auth_test.go`, `testdb/migration_test.go`, `test_tenant_isolation.py` | 2026-12 |
 
 ## Open questions
 
 - AC-05 ควรมี Playwright test ถาวรใน repo หรือไม่ (ตอนนี้เป็นหลักฐานใน spec เท่านั้น)
-- ต้องการ spec ใหม่สำหรับ multi-tenant org (PRODUCT Next improvement 1) ก่อนแก้โค้ดหรือไม่
+- ต้องการ spec ใหม่สำหรับการเชิญสมาชิกและหลาย org ต่อผู้ใช้ (PRODUCT Next improvement 1) หรือไม่

@@ -65,7 +65,7 @@ func (h *CalendarHandler) CreateEvent(c *gin.Context) {
 
 	event := &domain.CalendarEvent{
 		ID:             uuid.New().String(),
-		OrganizationID: defaultOrganizationID,
+		OrganizationID: organizationID(c),
 		CampaignID:     req.CampaignID,
 		EventType:      req.EventType,
 		Title:          req.Title,
@@ -91,7 +91,7 @@ func (h *CalendarHandler) CreateEvent(c *gin.Context) {
 	}
 
 	if err := h.service.CreateEvent(c.Request.Context(), event); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "Campaign not found")
 		return
 	}
 
@@ -151,7 +151,7 @@ func (h *CalendarHandler) ListEvents(c *gin.Context) {
 		status = &st
 	}
 
-	events, err := h.service.ListEvents(c.Request.Context(), defaultOrganizationID, startTime, endTime, channel, eventType, status, limit, offset)
+	events, err := h.service.ListEvents(c.Request.Context(), organizationID(c), startTime, endTime, channel, eventType, status, limit, offset)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -188,9 +188,9 @@ func (h *CalendarHandler) ListEvents(c *gin.Context) {
 func (h *CalendarHandler) GetEvent(c *gin.Context) {
 	id := c.Param("id")
 
-	event, err := h.service.GetEvent(c.Request.Context(), id)
+	event, err := h.service.GetEvent(c.Request.Context(), organizationID(c), id)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Calendar event not found"})
+		respondError(c, err, "Calendar event not found")
 		return
 	}
 
@@ -220,9 +220,9 @@ func (h *CalendarHandler) GetEvent(c *gin.Context) {
 func (h *CalendarHandler) UpdateEvent(c *gin.Context) {
 	id := c.Param("id")
 
-	event, err := h.service.GetEvent(c.Request.Context(), id)
+	event, err := h.service.GetEvent(c.Request.Context(), organizationID(c), id)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Calendar event not found"})
+		respondError(c, err, "Calendar event not found")
 		return
 	}
 
@@ -292,7 +292,7 @@ func (h *CalendarHandler) UpdateEvent(c *gin.Context) {
 	}
 
 	if err := h.service.UpdateEvent(c.Request.Context(), event); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "Calendar event or campaign not found")
 		return
 	}
 
@@ -322,8 +322,8 @@ func (h *CalendarHandler) UpdateEvent(c *gin.Context) {
 func (h *CalendarHandler) DeleteEvent(c *gin.Context) {
 	id := c.Param("id")
 
-	if err := h.service.DeleteEvent(c.Request.Context(), id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	if err := h.service.DeleteEvent(c.Request.Context(), organizationID(c), id); err != nil {
+		respondError(c, err, "Calendar event not found")
 		return
 	}
 
@@ -347,7 +347,7 @@ func (h *CalendarHandler) CreateView(c *gin.Context) {
 
 	view := &domain.CalendarView{
 		ID:             uuid.New().String(),
-		OrganizationID: defaultOrganizationID,
+		OrganizationID: organizationID(c),
 		UserID:         userIDPtr,
 		Name:           req.Name,
 		ViewType:       req.ViewType,
@@ -378,7 +378,7 @@ func (h *CalendarHandler) CreateView(c *gin.Context) {
 
 // ListViews handles GET /api/v1/calendar/views
 func (h *CalendarHandler) ListViews(c *gin.Context) {
-	views, err := h.service.ListViews(c.Request.Context(), defaultOrganizationID)
+	views, err := h.service.ListViews(c.Request.Context(), organizationID(c))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

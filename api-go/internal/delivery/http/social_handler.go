@@ -10,15 +10,17 @@ import (
 
 type SocialHandler struct {
 	socialService *service.SocialPublishService
+	states        *service.OAuthStates
 }
 
-func NewSocialHandler(socialService *service.SocialPublishService) *SocialHandler {
-	return &SocialHandler{socialService: socialService}
+func NewSocialHandler(socialService *service.SocialPublishService, states *service.OAuthStates) *SocialHandler {
+	return &SocialHandler{socialService: socialService, states: states}
 }
 
 type ConnectAccountRequest struct {
 	Platform string `json:"platform" binding:"required,oneof=facebook instagram"`
 	Code     string `json:"code" binding:"required"`
+	State    string `json:"state" binding:"required"`
 }
 
 type CreatePostRequest struct {
@@ -35,6 +37,15 @@ type PublishRequest struct {
 	MediaURLs []string `json:"media_urls"`
 }
 
+// loginPlatform names the platform whose login page is used: Instagram accounts
+// are connected through Facebook, and come back as platform=facebook.
+func loginPlatform(platform string) string {
+	if platform == "instagram" {
+		return "facebook"
+	}
+	return platform
+}
+
 // ConnectAccount handles POST /api/v1/social/connect
 func (h *SocialHandler) ConnectAccount(c *gin.Context) {
 	var req ConnectAccountRequest
@@ -43,9 +54,11 @@ func (h *SocialHandler) ConnectAccount(c *gin.Context) {
 		return
 	}
 
-	orgID := c.GetString("organization_id")
-	if orgID == "" {
-		orgID = "00000000-0000-0000-0000-000000000001" // Default for development
+	orgID := organizationID(c)
+
+	if err := h.states.Verify(req.State, c.GetString("user_id"), orgID, loginPlatform(req.Platform)); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
 	}
 
 	account, err := h.socialService.ConnectAccount(c.Request.Context(), orgID, req.Platform, req.Code)
@@ -60,8 +73,12 @@ func (h *SocialHandler) ConnectAccount(c *gin.Context) {
 // GetOAuthURL handles GET /api/v1/social/oauth/:platform
 func (h *SocialHandler) GetOAuthURL(c *gin.Context) {
 	platform := c.Param("platform")
-	state := c.Query("state")
-	
+	state, err := h.states.Issue(c.GetString("user_id"), organizationID(c), loginPlatform(platform))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
 	var url string
 	switch platform {
 	case "facebook":
@@ -78,10 +95,7 @@ func (h *SocialHandler) GetOAuthURL(c *gin.Context) {
 
 // GetAccounts handles GET /api/v1/social/accounts
 func (h *SocialHandler) GetAccounts(c *gin.Context) {
-	orgID := c.GetString("organization_id")
-	if orgID == "" {
-		orgID = "00000000-0000-0000-0000-000000000001"
-	}
+	orgID := organizationID(c)
 
 	accounts, err := h.socialService.GetAccounts(c.Request.Context(), orgID)
 	if err != nil {
@@ -96,9 +110,9 @@ func (h *SocialHandler) GetAccounts(c *gin.Context) {
 func (h *SocialHandler) DisconnectAccount(c *gin.Context) {
 	accountID := c.Param("id")
 	
-	err := h.socialService.DisconnectAccount(c.Request.Context(), accountID)
+	err := h.socialService.DisconnectAccount(c.Request.Context(), organizationID(c), accountID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "Account not found")
 		return
 	}
 
@@ -107,10 +121,7 @@ func (h *SocialHandler) DisconnectAccount(c *gin.Context) {
 
 // GetPosts handles GET /api/v1/social/posts
 func (h *SocialHandler) GetPosts(c *gin.Context) {
-	orgID := c.GetString("organization_id")
-	if orgID == "" {
-		orgID = "00000000-0000-0000-0000-000000000001"
-	}
+	orgID := organizationID(c)
 
 	limit := 20
 	offset := 0
@@ -134,14 +145,11 @@ func (h *SocialHandler) CreatePost(c *gin.Context) {
 		return
 	}
 
-	orgID := c.GetString("organization_id")
-	if orgID == "" {
-		orgID = "00000000-0000-0000-0000-000000000001"
-	}
+	orgID := organizationID(c)
 
 	post, err := h.socialService.CreatePost(c.Request.Context(), orgID, req.AccountID, req.Content, req.MediaURLs, req.ScheduledAt)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "Account not found")
 		return
 	}
 
@@ -152,9 +160,9 @@ func (h *SocialHandler) CreatePost(c *gin.Context) {
 func (h *SocialHandler) PublishPost(c *gin.Context) {
 	postID := c.Param("id")
 	
-	err := h.socialService.PublishPost(c.Request.Context(), postID)
+	err := h.socialService.PublishPost(c.Request.Context(), organizationID(c), postID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "Post not found")
 		return
 	}
 
@@ -165,9 +173,9 @@ func (h *SocialHandler) PublishPost(c *gin.Context) {
 func (h *SocialHandler) DeletePost(c *gin.Context) {
 	postID := c.Param("id")
 	
-	err := h.socialService.DeletePost(c.Request.Context(), postID)
+	err := h.socialService.DeletePost(c.Request.Context(), organizationID(c), postID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "Post not found")
 		return
 	}
 
@@ -178,9 +186,9 @@ func (h *SocialHandler) DeletePost(c *gin.Context) {
 func (h *SocialHandler) GetAnalytics(c *gin.Context) {
 	postID := c.Param("id")
 	
-	analytics, err := h.socialService.GetPostAnalytics(c.Request.Context(), postID)
+	analytics, err := h.socialService.GetPostAnalytics(c.Request.Context(), organizationID(c), postID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondError(c, err, "Published post not found")
 		return
 	}
 
@@ -189,10 +197,7 @@ func (h *SocialHandler) GetAnalytics(c *gin.Context) {
 
 // GetScheduledPosts handles GET /api/v1/social/posts/scheduled
 func (h *SocialHandler) GetScheduledPosts(c *gin.Context) {
-	orgID := c.GetString("organization_id")
-	if orgID == "" {
-		orgID = "00000000-0000-0000-0000-000000000001"
-	}
+	orgID := organizationID(c)
 
 	posts, err := h.socialService.GetScheduledPosts(c.Request.Context(), orgID)
 	if err != nil {

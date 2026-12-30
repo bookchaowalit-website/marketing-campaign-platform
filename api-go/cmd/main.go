@@ -35,13 +35,15 @@ func main() {
 	campaignService := service.NewCampaignService(campaignRepo)
 	dashboardService := service.NewDashboardService(dashboardRepo)
 
+	router := httpRouter.NewRouter(db.DB)
+
 	// Start gRPC server in a goroutine
 	grpcPort := os.Getenv("GRPC_PORT")
 	if grpcPort == "" {
 		grpcPort = "9090"
 	}
 
-	grpcServer := httpDelivery.NewGRPCServer(campaignService, dashboardService)
+	grpcServer := httpDelivery.NewGRPCServer(router.AuthService(), campaignService, dashboardService)
 	go func() {
 		log.Printf("Starting gRPC server on port %s", grpcPort)
 		if err := grpcServer.Start(grpcPort); err != nil {
@@ -49,9 +51,7 @@ func main() {
 		}
 	}()
 
-	// Initialize and run HTTP server
-	router := httpRouter.NewRouter(db.DB)
-
+	// Run HTTP server
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"

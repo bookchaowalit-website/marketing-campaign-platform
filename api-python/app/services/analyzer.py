@@ -53,7 +53,11 @@ class MarketAnalyzer:
         total_sem_spend = sum(c.sem_spend for c in competitors)
         
         # Market concentration (Herfindahl-Hirschman Index)
-        hhi = sum((c.market_share / total_market_share * 100) ** 2 for c in competitors)
+        hhi = (
+            sum((c.market_share / total_market_share * 100) ** 2 for c in competitors)
+            if total_market_share
+            else 0
+        )
         
         # Market concentration level
         if hhi > 2500:

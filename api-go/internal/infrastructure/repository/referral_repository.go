@@ -82,20 +82,20 @@ func (r *referralRepository) Create(ctx context.Context, referral *domain.Referr
 	return err
 }
 
-// GetByID retrieves a referral by ID
-func (r *referralRepository) GetByID(ctx context.Context, id string) (*domain.Referral, error) {
-	query := `
-		SELECT id, affiliate_id, affiliate_link_id, referred_user_id, referral_code, status,
-			click_timestamp, signup_timestamp, conversion_timestamp, order_id, order_amount,
-			commission_amount, commission_status, ip_address, user_agent, referrer_url, created_at, updated_at
-		FROM referrals WHERE id = $1
-	`
+// referralColumns is the column list that scanReferral reads, in its order.
+const referralColumns = "id, affiliate_id, affiliate_link_id, referred_user_id, referral_code, status, " +
+	"click_timestamp, signup_timestamp, conversion_timestamp, order_id, order_amount, " +
+	"commission_amount, commission_status, ip_address, user_agent, referrer_url, created_at, updated_at"
 
+const selectReferral = "SELECT " + referralColumns + " FROM referrals "
+
+// scanReferral reads one row of referralColumns.
+func scanReferral(row rowScanner) (*domain.Referral, error) {
 	referral := &domain.Referral{}
 	var linkID, referredUserID, orderID, ip, userAgent, referrerURL sql.NullString
 	var signupTime, convTime sql.NullTime
 
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
+	err := row.Scan(
 		&referral.ID,
 		&referral.AffiliateID,
 		&linkID,
@@ -115,7 +115,6 @@ func (r *referralRepository) GetByID(ctx context.Context, id string) (*domain.Re
 		&referral.CreatedAt,
 		&referral.UpdatedAt,
 	)
-
 	if err != nil {
 		return nil, err
 	}
@@ -146,228 +145,40 @@ func (r *referralRepository) GetByID(ctx context.Context, id string) (*domain.Re
 	}
 
 	return referral, nil
+}
+
+// GetByID retrieves a referral by ID
+func (r *referralRepository) GetByID(ctx context.Context, id string) (*domain.Referral, error) {
+	return scanReferral(r.db.QueryRowContext(ctx, selectReferral+`WHERE id = $1`, id))
 }
 
 // GetByReferralCode retrieves a referral by referral code
 func (r *referralRepository) GetByReferralCode(ctx context.Context, code string) (*domain.Referral, error) {
-	query := `
-		SELECT id, affiliate_id, affiliate_link_id, referred_user_id, referral_code, status,
-			click_timestamp, signup_timestamp, conversion_timestamp, order_id, order_amount,
-			commission_amount, commission_status, ip_address, user_agent, referrer_url, created_at, updated_at
-		FROM referrals WHERE referral_code = $1 ORDER BY created_at DESC LIMIT 1
-	`
+	query := selectReferral + `WHERE referral_code = $1 ORDER BY created_at DESC LIMIT 1`
 
-	referral := &domain.Referral{}
-	var linkID, referredUserID, orderID, ip, userAgent, referrerURL sql.NullString
-	var signupTime, convTime sql.NullTime
-
-	err := r.db.QueryRowContext(ctx, query, code).Scan(
-		&referral.ID,
-		&referral.AffiliateID,
-		&linkID,
-		&referredUserID,
-		&referral.ReferralCode,
-		&referral.Status,
-		&referral.ClickTimestamp,
-		&signupTime,
-		&convTime,
-		&orderID,
-		&referral.OrderAmount,
-		&referral.CommissionAmount,
-		&referral.CommissionStatus,
-		&ip,
-		&userAgent,
-		&referrerURL,
-		&referral.CreatedAt,
-		&referral.UpdatedAt,
-	)
-
-	if err != nil {
-		return nil, err
-	}
-
-	if linkID.Valid {
-		referral.AffiliateLinkID = linkID.String
-	}
-	if referredUserID.Valid {
-		referral.ReferredUserID = referredUserID.String
-	}
-	if signupTime.Valid {
-		referral.SignupTimestamp = &signupTime.Time
-	}
-	if convTime.Valid {
-		referral.ConversionTimestamp = &convTime.Time
-	}
-	if orderID.Valid {
-		referral.OrderID = orderID.String
-	}
-	if ip.Valid {
-		referral.IPAddress = ip.String
-	}
-	if userAgent.Valid {
-		referral.UserAgent = userAgent.String
-	}
-	if referrerURL.Valid {
-		referral.ReferrerURL = referrerURL.String
-	}
-
-	return referral, nil
+	return scanReferral(r.db.QueryRowContext(ctx, query, code))
 }
 
 // GetAllByAffiliateID retrieves all referrals for an affiliate with pagination
 func (r *referralRepository) GetAllByAffiliateID(ctx context.Context, affiliateID string, limit, offset int) ([]*domain.Referral, error) {
-	query := `
-		SELECT id, affiliate_id, affiliate_link_id, referred_user_id, referral_code, status,
-			click_timestamp, signup_timestamp, conversion_timestamp, order_id, order_amount,
-			commission_amount, commission_status, ip_address, user_agent, referrer_url, created_at, updated_at
-		FROM referrals WHERE affiliate_id = $1
+	query := selectReferral + `
+		WHERE affiliate_id = $1
 		ORDER BY created_at DESC
 		LIMIT $2 OFFSET $3
 	`
 
-	rows, err := r.db.QueryContext(ctx, query, affiliateID, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	referrals := make([]*domain.Referral, 0)
-	for rows.Next() {
-		referral := &domain.Referral{}
-		var linkID, referredUserID, orderID, ip, userAgent, referrerURL sql.NullString
-		var signupTime, convTime sql.NullTime
-
-		err := rows.Scan(
-			&referral.ID,
-			&referral.AffiliateID,
-			&linkID,
-			&referredUserID,
-			&referral.ReferralCode,
-			&referral.Status,
-			&referral.ClickTimestamp,
-			&signupTime,
-			&convTime,
-			&orderID,
-			&referral.OrderAmount,
-			&referral.CommissionAmount,
-			&referral.CommissionStatus,
-			&ip,
-			&userAgent,
-			&referrerURL,
-			&referral.CreatedAt,
-			&referral.UpdatedAt,
-		)
-		if err != nil {
-			return nil, err
-		}
-
-		if linkID.Valid {
-			referral.AffiliateLinkID = linkID.String
-		}
-		if referredUserID.Valid {
-			referral.ReferredUserID = referredUserID.String
-		}
-		if signupTime.Valid {
-			referral.SignupTimestamp = &signupTime.Time
-		}
-		if convTime.Valid {
-			referral.ConversionTimestamp = &convTime.Time
-		}
-		if orderID.Valid {
-			referral.OrderID = orderID.String
-		}
-		if ip.Valid {
-			referral.IPAddress = ip.String
-		}
-		if userAgent.Valid {
-			referral.UserAgent = userAgent.String
-		}
-		if referrerURL.Valid {
-			referral.ReferrerURL = referrerURL.String
-		}
-
-		referrals = append(referrals, referral)
-	}
-
-	return referrals, rows.Err()
+	return queryRows(ctx, r.db, scanReferral, query, affiliateID, limit, offset)
 }
 
 // GetByStatus retrieves referrals by status for an affiliate
 func (r *referralRepository) GetByStatus(ctx context.Context, affiliateID, status string, limit, offset int) ([]*domain.Referral, error) {
-	query := `
-		SELECT id, affiliate_id, affiliate_link_id, referred_user_id, referral_code, status,
-			click_timestamp, signup_timestamp, conversion_timestamp, order_id, order_amount,
-			commission_amount, commission_status, ip_address, user_agent, referrer_url, created_at, updated_at
-		FROM referrals WHERE affiliate_id = $1 AND status = $2
+	query := selectReferral + `
+		WHERE affiliate_id = $1 AND status = $2
 		ORDER BY created_at DESC
 		LIMIT $3 OFFSET $4
 	`
 
-	rows, err := r.db.QueryContext(ctx, query, affiliateID, status, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	referrals := make([]*domain.Referral, 0)
-	for rows.Next() {
-		referral := &domain.Referral{}
-		var linkID, referredUserID, orderID, ip, userAgent, referrerURL sql.NullString
-		var signupTime, convTime sql.NullTime
-
-		err := rows.Scan(
-			&referral.ID,
-			&referral.AffiliateID,
-			&linkID,
-			&referredUserID,
-			&referral.ReferralCode,
-			&referral.Status,
-			&referral.ClickTimestamp,
-			&signupTime,
-			&convTime,
-			&orderID,
-			&referral.OrderAmount,
-			&referral.CommissionAmount,
-			&referral.CommissionStatus,
-			&ip,
-			&userAgent,
-			&referrerURL,
-			&referral.CreatedAt,
-			&referral.UpdatedAt,
-		)
-		if err != nil {
-			return nil, err
-		}
-
-		if linkID.Valid {
-			referral.AffiliateLinkID = linkID.String
-		}
-		if referredUserID.Valid {
-			referral.ReferredUserID = referredUserID.String
-		}
-		if signupTime.Valid {
-			referral.SignupTimestamp = &signupTime.Time
-		}
-		if convTime.Valid {
-			referral.ConversionTimestamp = &convTime.Time
-		}
-		if orderID.Valid {
-			referral.OrderID = orderID.String
-		}
-		if ip.Valid {
-			referral.IPAddress = ip.String
-		}
-		if userAgent.Valid {
-			referral.UserAgent = userAgent.String
-		}
-		if referrerURL.Valid {
-			referral.ReferrerURL = referrerURL.String
-		}
-
-		referrals = append(referrals, referral)
-	}
-
-	return referrals, rows.Err()
+	return queryRows(ctx, r.db, scanReferral, query, affiliateID, status, limit, offset)
 }
 
 // Update updates an existing referral

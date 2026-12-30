@@ -25,13 +25,13 @@ func (s *ABTestService) CreateABTest(ctx context.Context, test *domain.ABTest) e
 }
 
 // GetABTest retrieves an A/B test by ID
-func (s *ABTestService) GetABTest(ctx context.Context, id string) (*domain.ABTest, error) {
-	return s.repo.GetByID(id)
+func (s *ABTestService) GetABTest(ctx context.Context, organizationID, id string) (*domain.ABTest, error) {
+	return s.repo.GetByID(organizationID, id)
 }
 
-// GetAllABTests retrieves all A/B tests with pagination for a user
-func (s *ABTestService) GetAllABTests(ctx context.Context, userID string, limit, offset int) ([]*domain.ABTest, error) {
-	return s.repo.GetAll(userID, limit, offset)
+// GetAllABTests retrieves all A/B tests with pagination for an organization
+func (s *ABTestService) GetAllABTests(ctx context.Context, organizationID string, limit, offset int) ([]*domain.ABTest, error) {
+	return s.repo.GetAll(organizationID, limit, offset)
 }
 
 // UpdateABTest updates an existing A/B test
@@ -41,18 +41,18 @@ func (s *ABTestService) UpdateABTest(ctx context.Context, test *domain.ABTest) e
 }
 
 // DeleteABTest deletes an A/B test
-func (s *ABTestService) DeleteABTest(ctx context.Context, id string) error {
-	return s.repo.Delete(id)
+func (s *ABTestService) DeleteABTest(ctx context.Context, organizationID, id string) error {
+	return s.repo.Delete(organizationID, id)
 }
 
-// GetByStatus retrieves A/B tests by status for a user
-func (s *ABTestService) GetByStatus(ctx context.Context, userID, status string) ([]*domain.ABTest, error) {
-	return s.repo.GetByStatus(userID, status)
+// GetByStatus retrieves A/B tests by status for an organization
+func (s *ABTestService) GetByStatus(ctx context.Context, organizationID, status string) ([]*domain.ABTest, error) {
+	return s.repo.GetByStatus(organizationID, status)
 }
 
 // CompleteABTest completes an A/B test
-func (s *ABTestService) CompleteABTest(ctx context.Context, id string) error {
-	test, err := s.repo.GetByID(id)
+func (s *ABTestService) CompleteABTest(ctx context.Context, organizationID, id string) error {
+	test, err := s.repo.GetByID(organizationID, id)
 	if err != nil {
 		return err
 	}
@@ -64,8 +64,8 @@ func (s *ABTestService) CompleteABTest(ctx context.Context, id string) error {
 }
 
 // StartABTest starts a draft A/B test
-func (s *ABTestService) StartABTest(ctx context.Context, id string) error {
-	test, err := s.repo.GetByID(id)
+func (s *ABTestService) StartABTest(ctx context.Context, organizationID, id string) error {
+	test, err := s.repo.GetByID(organizationID, id)
 	if err != nil {
 		return err
 	}

@@ -3,7 +3,6 @@ from sqlalchemy.orm import Session
 from typing import Optional, List
 from app.core.database import get_db
 from app.schemas.seo import SEOMetricsResponse, KeywordAnalysis, SEOAuditResponse
-from app.services.seo_service import SEOService
 from app.services.seo_analyzer import SEOAnalyzer
 from app.services.seo_data_sources import get_seo_service
 

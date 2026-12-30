@@ -57,8 +57,8 @@ func (s *PPCAdsService) ListPlatforms(ctx context.Context, orgID string) ([]*dom
 	return s.platformRepo.ListByOrg(orgID)
 }
 
-func (s *PPCAdsService) GetPlatform(ctx context.Context, id string) (*domain.AdPlatform, error) {
-	return s.platformRepo.GetByID(id)
+func (s *PPCAdsService) GetPlatform(ctx context.Context, orgID, id string) (*domain.AdPlatform, error) {
+	return s.platformRepo.GetByID(orgID, id)
 }
 
 // ===========================
@@ -69,42 +69,42 @@ func (s *PPCAdsService) CreateCampaign(ctx context.Context, c *domain.AdCampaign
 	return s.campaignRepo.Create(c)
 }
 
-func (s *PPCAdsService) GetCampaign(ctx context.Context, id string) (*domain.AdCampaign, error) {
-	return s.campaignRepo.GetByID(id)
+func (s *PPCAdsService) GetCampaign(ctx context.Context, orgID, id string) (*domain.AdCampaign, error) {
+	return s.campaignRepo.GetByID(orgID, id)
 }
 
 func (s *PPCAdsService) ListCampaigns(ctx context.Context, orgID, status string, limit, offset int) ([]*domain.AdCampaign, int, error) {
 	return s.campaignRepo.ListByOrg(orgID, status, limit, offset)
 }
 
-func (s *PPCAdsService) PauseCampaign(ctx context.Context, id string) error {
-	return s.campaignRepo.UpdateStatus(id, "paused")
+func (s *PPCAdsService) PauseCampaign(ctx context.Context, orgID, id string) error {
+	return s.campaignRepo.UpdateStatus(orgID, id, "paused")
 }
 
-func (s *PPCAdsService) ActivateCampaign(ctx context.Context, id string) error {
-	return s.campaignRepo.UpdateStatus(id, "active")
+func (s *PPCAdsService) ActivateCampaign(ctx context.Context, orgID, id string) error {
+	return s.campaignRepo.UpdateStatus(orgID, id, "active")
 }
 
-func (s *PPCAdsService) SyncCampaign(ctx context.Context, id string) error {
+func (s *PPCAdsService) SyncCampaign(ctx context.Context, orgID, id string) error {
 	// In production, this would call the platform API to sync data
 	// For now, update the last sync timestamp at platform level
-	campaign, err := s.campaignRepo.GetByID(id)
+	campaign, err := s.campaignRepo.GetByID(orgID, id)
 	if err != nil {
 		return err
 	}
 	// Trigger platform sync
-	return s.platformRepo.UpdateSyncStatus(campaign.PlatformID, "connected", "")
+	return s.platformRepo.UpdateSyncStatus(orgID, campaign.PlatformID, "connected", "")
 }
 
-func (s *PPCAdsService) GetCampaignPerformance(ctx context.Context, campaignID string, startDate, endDate time.Time) (map[string]interface{}, error) {
-	_, err := s.campaignRepo.GetByID(campaignID)
+func (s *PPCAdsService) GetCampaignPerformance(ctx context.Context, orgID, campaignID string, startDate, endDate time.Time) (map[string]interface{}, error) {
+	_, err := s.campaignRepo.GetByID(orgID, campaignID)
 	if err != nil {
 		return nil, err
 	}
 
 	// In production, aggregate from ad_performance_daily
 	// For now, return campaign stats
-	campaign, err := s.campaignRepo.GetByID(campaignID)
+	campaign, err := s.campaignRepo.GetByID(orgID, campaignID)
 	if err != nil {
 		return nil, err
 	}

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/infrastructure/tenant"
+	"github.com/lib/pq"
 )
 
 // ===========================
@@ -36,7 +38,7 @@ func (r *approvalWorkflowRepository) Create(ctx context.Context, workflow *domai
 		workflow.Name,
 		workflow.Description,
 		workflow.TriggerType,
-		workflow.Channels,
+		pq.Array(workflow.Channels),
 		workflow.MinApprovers,
 		workflow.ApprovalOrder,
 		workflow.AutoApproveAfterHours,
@@ -47,20 +49,20 @@ func (r *approvalWorkflowRepository) Create(ctx context.Context, workflow *domai
 	return err
 }
 
-func (r *approvalWorkflowRepository) GetByID(ctx context.Context, id string) (*domain.ApprovalWorkflow, error) {
+func (r *approvalWorkflowRepository) GetByID(ctx context.Context, organizationID, id string) (*domain.ApprovalWorkflow, error) {
 	query := `
-		SELECT id, organization_id, name, description, trigger_type, channels, min_approvers, approval_order, auto_approve_after_hours, status, created_at, updated_at
+		SELECT id, organization_id, name, COALESCE(description, ''), trigger_type, channels, min_approvers, approval_order, auto_approve_after_hours, status, created_at, updated_at
 		FROM approval_workflows
-		WHERE id = $1
+		WHERE id = $1 AND organization_id = $2
 	`
 	w := &domain.ApprovalWorkflow{}
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
+	err := r.db.QueryRowContext(ctx, query, id, organizationID).Scan(
 		&w.ID,
 		&w.OrganizationID,
 		&w.Name,
 		&w.Description,
 		&w.TriggerType,
-		&w.Channels,
+		pq.Array(&w.Channels),
 		&w.MinApprovers,
 		&w.ApprovalOrder,
 		&w.AutoApproveAfterHours,
@@ -69,14 +71,14 @@ func (r *approvalWorkflowRepository) GetByID(ctx context.Context, id string) (*d
 		&w.UpdatedAt,
 	)
 	if err != nil {
-		return nil, err
+		return nil, tenant.NotFound(err)
 	}
 	return w, nil
 }
 
 func (r *approvalWorkflowRepository) List(ctx context.Context, organizationID string, limit, offset int) ([]*domain.ApprovalWorkflow, error) {
 	query := `
-		SELECT id, organization_id, name, description, trigger_type, channels, min_approvers, approval_order, auto_approve_after_hours, status, created_at, updated_at
+		SELECT id, organization_id, name, COALESCE(description, ''), trigger_type, channels, min_approvers, approval_order, auto_approve_after_hours, status, created_at, updated_at
 		FROM approval_workflows
 		WHERE organization_id = $1
 		ORDER BY created_at DESC
@@ -97,7 +99,7 @@ func (r *approvalWorkflowRepository) List(ctx context.Context, organizationID st
 			&w.Name,
 			&w.Description,
 			&w.TriggerType,
-			&w.Channels,
+			pq.Array(&w.Channels),
 			&w.MinApprovers,
 			&w.ApprovalOrder,
 			&w.AutoApproveAfterHours,
@@ -118,28 +120,28 @@ func (r *approvalWorkflowRepository) Update(ctx context.Context, workflow *domai
 		UPDATE approval_workflows
 		SET name = $2, description = $3, trigger_type = $4, channels = $5, min_approvers = $6,
 		    approval_order = $7, auto_approve_after_hours = $8, status = $9, updated_at = $10
-		WHERE id = $1
+		WHERE id = $1 AND organization_id = $11
 	`
 	workflow.UpdatedAt = time.Now()
 
-	_, err := r.db.ExecContext(ctx, query,
+	result, err := r.db.ExecContext(ctx, query,
 		workflow.ID,
 		workflow.Name,
 		workflow.Description,
 		workflow.TriggerType,
-		workflow.Channels,
+		pq.Array(workflow.Channels),
 		workflow.MinApprovers,
 		workflow.ApprovalOrder,
 		workflow.AutoApproveAfterHours,
 		workflow.Status,
 		workflow.UpdatedAt,
+		workflow.OrganizationID,
 	)
-	return err
+	return tenant.Affected(result, err)
 }
 
-func (r *approvalWorkflowRepository) Delete(ctx context.Context, id string) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM approval_workflows WHERE id = $1`, id)
-	return err
+func (r *approvalWorkflowRepository) Delete(ctx context.Context, organizationID, id string) error {
+	return tenant.Affected(r.db.ExecContext(ctx, `DELETE FROM approval_workflows WHERE id = $1 AND organization_id = $2`, id, organizationID))
 }
 
 // ===========================
@@ -207,28 +209,6 @@ func (r *approvalStepRepository) GetByWorkflowID(ctx context.Context, workflowID
 	return steps, rows.Err()
 }
 
-func (r *approvalStepRepository) GetByID(ctx context.Context, id string) (*domain.ApprovalStep, error) {
-	query := `
-		SELECT id, workflow_id, step_order, approver_role, approver_user, required, created_at
-		FROM approval_steps
-		WHERE id = $1
-	`
-	s := &domain.ApprovalStep{}
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
-		&s.ID,
-		&s.WorkflowID,
-		&s.StepOrder,
-		&s.ApproverRole,
-		&s.ApproverUser,
-		&s.Required,
-		&s.CreatedAt,
-	)
-	if err != nil {
-		return nil, err
-	}
-	return s, nil
-}
-
 func (r *approvalStepRepository) DeleteByWorkflowID(ctx context.Context, workflowID string) error {
 	_, err := r.db.ExecContext(ctx, `DELETE FROM approval_steps WHERE workflow_id = $1`, workflowID)
 	return err
@@ -283,17 +263,17 @@ func (r *approvalRequestRepository) Create(ctx context.Context, request *domain.
 	return err
 }
 
-func (r *approvalRequestRepository) GetByID(ctx context.Context, id string) (*domain.ApprovalRequest, error) {
+func (r *approvalRequestRepository) GetByID(ctx context.Context, organizationID, id string) (*domain.ApprovalRequest, error) {
 	query := `
-		SELECT id, organization_id, workflow_id, entity_type, entity_id, title, description, submitted_by, submitted_at, status, deadline, completed_at, comments
+		SELECT id, organization_id, workflow_id, entity_type, entity_id, title, COALESCE(description, ''), submitted_by, submitted_at, status, deadline, completed_at, COALESCE(comments, '')
 		FROM approval_requests
-		WHERE id = $1
+		WHERE id = $1 AND organization_id = $2
 	`
 	req := &domain.ApprovalRequest{}
 	var submittedBy sql.NullString
 	var deadline, completedAt sql.NullTime
 
-	err := r.db.QueryRowContext(ctx, query, id).Scan(
+	err := r.db.QueryRowContext(ctx, query, id, organizationID).Scan(
 		&req.ID,
 		&req.OrganizationID,
 		&req.WorkflowID,
@@ -309,7 +289,7 @@ func (r *approvalRequestRepository) GetByID(ctx context.Context, id string) (*do
 		&req.Comments,
 	)
 	if err != nil {
-		return nil, err
+		return nil, tenant.NotFound(err)
 	}
 	if submittedBy.Valid {
 		req.SubmittedBy = &submittedBy.String
@@ -325,7 +305,7 @@ func (r *approvalRequestRepository) GetByID(ctx context.Context, id string) (*do
 
 func (r *approvalRequestRepository) List(ctx context.Context, organizationID string, status, entityType string, limit, offset int) ([]*domain.ApprovalRequest, error) {
 	query := `
-		SELECT id, organization_id, workflow_id, entity_type, entity_id, title, description, submitted_by, submitted_at, status, deadline, completed_at, comments
+		SELECT id, organization_id, workflow_id, entity_type, entity_id, title, COALESCE(description, ''), submitted_by, submitted_at, status, deadline, completed_at, COALESCE(comments, '')
 		FROM approval_requests
 		WHERE organization_id = $1
 	`
@@ -390,10 +370,9 @@ func (r *approvalRequestRepository) List(ctx context.Context, organizationID str
 	return requests, rows.Err()
 }
 
-func (r *approvalRequestRepository) UpdateStatus(ctx context.Context, id string, status string, completedAt *time.Time) error {
-	query := `UPDATE approval_requests SET status = $2, completed_at = $3 WHERE id = $1`
-	_, err := r.db.ExecContext(ctx, query, id, status, completedAt)
-	return err
+func (r *approvalRequestRepository) UpdateStatus(ctx context.Context, organizationID, id string, status string, completedAt *time.Time) error {
+	query := `UPDATE approval_requests SET status = $2, completed_at = $3 WHERE id = $1 AND organization_id = $4`
+	return tenant.Affected(r.db.ExecContext(ctx, query, id, status, completedAt, organizationID))
 }
 
 // ===========================
@@ -416,10 +395,15 @@ func (r *approvalResponseRepository) Create(ctx context.Context, response *domai
 	now := time.Now()
 	response.RespondedAt = now
 
+	var stepID interface{}
+	if response.StepID != "" {
+		stepID = response.StepID
+	}
+
 	_, err := r.db.ExecContext(ctx, query,
 		response.ID,
 		response.RequestID,
-		response.StepID,
+		stepID,
 		response.ApproverID,
 		response.Action,
 		response.Comments,
@@ -430,7 +414,7 @@ func (r *approvalResponseRepository) Create(ctx context.Context, response *domai
 
 func (r *approvalResponseRepository) ListByRequest(ctx context.Context, requestID string) ([]*domain.ApprovalResponse, error) {
 	query := `
-		SELECT id, request_id, step_id, approver_id, action, comments, responded_at
+		SELECT id, request_id, COALESCE(step_id::text, ''), approver_id, action, COALESCE(comments, ''), responded_at
 		FROM approval_responses
 		WHERE request_id = $1
 		ORDER BY responded_at ASC

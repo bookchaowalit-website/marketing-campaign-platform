@@ -213,14 +213,14 @@ NEXT_PUBLIC_API_PYTHON_URL=http://localhost:8081
 PORT=8080
 GRPC_PORT=9090
 DATABASE_URL=postgresql://postgres:postgres@localhost:5432/marketing_saas
-JWT_SECRET=your-secret-key
+JWT_SECRET=   # openssl rand -hex 32
 ```
 
 ### Python (.env)
 ```env
 PORT=8081
 DATABASE_URL=postgresql://postgres:postgres@localhost:5432/marketing_saas
-SECRET_KEY=your-secret-key
+JWT_SECRET=   # the same value as in Go
 ```
 
 ## Testing
@@ -247,6 +247,8 @@ docker-compose -f docker/docker-compose.yml build
 ### Deploy
 
 ```bash
+# First set JWT_SECRET in this shell (make one with: openssl rand -hex 32). Compose gives it to
+# both APIs. Keep it: a new one signs everybody out.
 docker-compose -f docker/docker-compose.yml up -d
 ```
 

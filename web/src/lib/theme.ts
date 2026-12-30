@@ -34,7 +34,7 @@ const lightThemeOptions: ThemeOptions = {
     },
   },
   typography: {
-    // Latin first (Inter, next/font on <html>), then Noto Sans Thai for Thai text (design floor).
+    // Latin first (Inter, fonts.ts on <html>), then Noto Sans Thai for Thai text (design floor).
     fontFamily: 'var(--font-inter), var(--font-noto-sans-thai), "Helvetica", "Arial", sans-serif',
     // Thai line-height floor: body >= 1.6 (allVariants applies to every variant, headings below).
     allVariants: { lineHeight: 1.6 },
@@ -141,7 +141,7 @@ const darkThemeOptions: ThemeOptions = {
     },
   },
   typography: {
-    // Latin first (Inter, next/font on <html>), then Noto Sans Thai for Thai text (design floor).
+    // Latin first (Inter, fonts.ts on <html>), then Noto Sans Thai for Thai text (design floor).
     fontFamily: 'var(--font-inter), var(--font-noto-sans-thai), "Helvetica", "Arial", sans-serif',
     // Thai line-height floor: body >= 1.6 (allVariants applies to every variant, headings below).
     allVariants: { lineHeight: 1.6 },

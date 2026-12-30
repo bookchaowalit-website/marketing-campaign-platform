@@ -169,6 +169,13 @@ func (s *AuthService) ValidateToken(tokenString string) (*Claims, error) {
 	return claims, nil
 }
 
+// ResolveOrganization returns the organization that a signed-in user's requests
+// are limited to. It is looked up on every request, so removing a membership
+// takes effect at once and not when the token expires.
+func (s *AuthService) ResolveOrganization(ctx context.Context, userID string) (string, error) {
+	return s.userRepo.GetOrganizationID(ctx, userID)
+}
+
 // GetUserByID retrieves a user by ID
 func (s *AuthService) GetUserByID(ctx context.Context, id string) (*domain.User, error) {
 	user, err := s.userRepo.GetByID(id)

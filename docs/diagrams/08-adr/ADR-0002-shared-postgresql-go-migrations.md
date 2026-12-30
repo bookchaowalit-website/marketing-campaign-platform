@@ -1,7 +1,7 @@
 # ADR-0002 — PostgreSQL ตัวเดียวร่วมกัน, golang-migrate ใน `api-go/migrations` เป็น schema หลัก
 
 - **Status:** accepted (retro-documented)
-- **วันที่ตัดสินใจ:** schema 001–015 มีตั้งแต่ `2c50c4e`; `016_campaigns_organization_id` เพิ่มใน `b934a69` (2026-08-11)
+- **วันที่ตัดสินใจ:** schema 001–015 มีตั้งแต่ `2c50c4e`; `016_campaigns_organization_id` เพิ่มใน `b934a69` (2026-08-11); `017_tenant_isolation` เพิ่ม 2026-12
 
 ## Context
 

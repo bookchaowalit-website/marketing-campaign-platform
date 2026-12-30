@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Integer, Float, DateTime, Enum as SQLEnum
+from sqlalchemy import Column, String, Integer, Float, DateTime, Enum as SQLEnum, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from datetime import datetime
 import uuid
@@ -15,11 +15,19 @@ class CompetitorType(str, enum.Enum):
 class Competitor(Base):
     """SQLAlchemy model for competitor"""
     __tablename__ = "competitors"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "domain", name="competitors_organization_domain_key"),
+    )
     
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id = Column(UUID(as_uuid=True), nullable=False, index=True)
     competitor_name = Column(String(200), nullable=False)
-    domain = Column(String(200), nullable=False, unique=True)
-    type = Column(SQLEnum(CompetitorType), default=CompetitorType.DIRECT)
+    domain = Column(String(200), nullable=False)
+    type = Column(
+        # The column is VARCHAR with a CHECK on the lowercase values.
+        SQLEnum(CompetitorType, native_enum=False, values_callable=lambda kinds: [kind.value for kind in kinds]),
+        default=CompetitorType.DIRECT,
+    )
     
     # Metrics
     market_share = Column(Float, default=0.0)
