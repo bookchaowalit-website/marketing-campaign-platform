@@ -556,10 +556,10 @@ func (r *smsLogRepository) ListBySubscriber(subscriberID string, limit, offset i
 func (r *smsLogRepository) UpdateStatus(id, status string, messageSID string, errMsg string) error {
 	now := time.Now()
 	query := `
-		UPDATE sms_logs SET status=$1, message_sid=$2, error_message=$3, updated_at=$4
+		UPDATE sms_logs SET status=$1, message_sid=$2, error_message=$3
 	`
-	args := []interface{}{status, messageSID, errMsg, now}
-	argIdx := 5
+	args := []interface{}{status, messageSID, errMsg}
+	argIdx := 4
 
 	if status == "sent" || status == "delivered" {
 		query += `, sent_at=$` + itoa(argIdx)

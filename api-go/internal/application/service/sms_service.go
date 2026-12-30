@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"log"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
 )
@@ -162,6 +163,13 @@ func (s *SMSService) SendCampaign(ctx context.Context, orgID, id string) error {
 	sentCount := 0
 	failedCount := 0
 	totalCost := 0.0
+	// A status that is not saved leaves the message "pending", which a restart reads
+	// as possibly sent: it is not sent twice, and the loss is logged.
+	record := func(logID, status, sid, reason string) {
+		if err := s.logRepo.UpdateStatus(logID, status, sid, reason); err != nil {
+			log.Printf("SMS campaign %s: the status %q of a message was not saved: %v", id, status, err)
+		}
+	}
 
 	for _, sub := range subscribers {
 		logEntry := &domain.SMSLog{
@@ -185,12 +193,12 @@ func (s *SMSService) SendCampaign(ctx context.Context, orgID, id string) error {
 		if s.twilioClient != nil {
 			sid, cost, err := s.twilioClient.SendMessage(sub.Phone, message)
 			if err != nil {
-				s.logRepo.UpdateStatus(logEntry.ID, "failed", "", err.Error())
+				record(logEntry.ID, "failed", "", err.Error())
 				failedCount++
 				continue
 			}
 
-			s.logRepo.UpdateStatus(logEntry.ID, "sent", sid, "")
+			record(logEntry.ID, "sent", sid, "")
 			sentCount++
 
 			if cost > 0 {
@@ -198,7 +206,7 @@ func (s *SMSService) SendCampaign(ctx context.Context, orgID, id string) error {
 			}
 		} else {
 			// SMS_PROVIDER=stub: nothing leaves this machine
-			s.logRepo.UpdateStatus(logEntry.ID, "sent", "stub_"+logEntry.ID, "")
+			record(logEntry.ID, "sent", "stub_"+logEntry.ID, "")
 			sentCount++
 		}
 	}
