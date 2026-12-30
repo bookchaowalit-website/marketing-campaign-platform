@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/mail"
+	"strings"
 	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
@@ -75,8 +77,17 @@ func (s *EmailMarketingService) GetLists(ctx context.Context, orgID string) ([]*
 	return lists, nil
 }
 
+// ErrInvalidEmailAddress is the answer for something that is not one e-mail address.
+var ErrInvalidEmailAddress = errors.New("this is not a valid e-mail address")
+
 // AddSubscriber adds a subscriber to an organization
 func (s *EmailMarketingService) AddSubscriber(ctx context.Context, orgID, email, firstName, lastName, source string, listIDs []string) (*domain.EmailSubscriber, error) {
+	// One person is one address, whatever the letter case of the import.
+	email = strings.ToLower(strings.TrimSpace(email))
+	if parsed, err := mail.ParseAddress(email); err != nil || parsed.Address != email || len(email) > 255 {
+		return nil, ErrInvalidEmailAddress
+	}
+
 	subscriber := &domain.EmailSubscriber{
 		ID:             uuid.New().String(),
 		OrganizationID: orgID,
@@ -95,9 +106,19 @@ func (s *EmailMarketingService) AddSubscriber(ctx context.Context, orgID, email,
 	}
 	defer tx.Rollback()
 
-	// Insert subscriber
+	// Known already, perhaps written with other letter case: keep that row.
+	err = tx.QueryRowContext(ctx, `
+		SELECT id, email FROM email_subscribers WHERE organization_id = $1 AND LOWER(BTRIM(email)) = $2
+		ORDER BY created_at, id LIMIT 1`, orgID, email).Scan(&subscriber.ID, &subscriber.Email)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+
+	// Insert subscriber. An import never brings back a person who unsubscribed.
 	query := `INSERT INTO email_subscribers (id, organization_id, email, first_name, last_name, source, status, created_at, updated_at)
-	          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (organization_id, email) DO UPDATE SET
+	          VALUES ($1, $2, $3::text, $4, $5, $6,
+	              CASE WHEN EXISTS (SELECT 1 FROM email_suppressions WHERE organization_id = $2 AND email = LOWER(BTRIM($3::text))) THEN 'unsubscribed' ELSE $7 END,
+	              $8, $9) ON CONFLICT (organization_id, email) DO UPDATE SET
 	              first_name = COALESCE(NULLIF($4, ''), email_subscribers.first_name),
 	              last_name = COALESCE(NULLIF($5, ''), email_subscribers.last_name),
 	              updated_at = $9
@@ -145,7 +166,7 @@ func (s *EmailMarketingService) GetSubscribers(ctx context.Context, orgID string
 		return nil, 0, err
 	}
 
-	query := `SELECT id, organization_id, email, first_name, last_name, status, source, created_at 
+	query := `SELECT id, organization_id, email, COALESCE(first_name, ''), COALESCE(last_name, ''), status, COALESCE(source, ''), created_at 
 	          FROM email_subscribers WHERE organization_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3`
 
 	rows, err := s.db.QueryContext(ctx, query, orgID, limit, offset)

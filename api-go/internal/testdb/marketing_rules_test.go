@@ -1,0 +1,56 @@
+package testdb
+
+import (
+	"database/sql"
+	"testing"
+
+	"github.com/google/uuid"
+)
+
+// rules checks the migrations from 020 on, on a database that was in use.
+type rules struct {
+	*testing.T
+	db *sql.DB
+}
+
+func (r rules) exec(query string, args ...any) {
+	r.Helper()
+	if _, err := r.db.Exec(query, args...); err != nil {
+		r.Fatalf("%v\n%s", err, query)
+	}
+}
+
+func (r rules) want(want, query string, args ...any) {
+	r.Helper()
+	var value sql.NullString
+	if err := r.db.QueryRow(query, args...).Scan(&value); err != nil {
+		r.Fatalf("%v\n%s", err, query)
+	}
+	if value.String != want {
+		r.Errorf("got %q, want %q\n%s", value.String, want, query)
+	}
+}
+
+// again runs a migration down and up: neither may fail.
+func (r rules) again(name string) {
+	r.Helper()
+	Apply(r.T, r.db, name+".down.sql")
+	Apply(r.T, r.db, name+".up.sql")
+}
+
+func TestPeopleWhoLeftBeforeStayOut(t *testing.T) {
+	r := rules{t, OpenEmpty(t)}
+	Migrate(t, r.db, "", "019")
+	org := uuid.NewString()
+	r.exec(`INSERT INTO organizations (id, name, slug) VALUES ($1, 'One', 'one')`, org)
+	for address, status := range map[string]string{"In@example.test": "active", "Out@example.test": "unsubscribed", "spam@example.test": "complained", "back@example.test": "bounced"} {
+		r.exec(`INSERT INTO email_subscribers (organization_id, email, status) VALUES ($1, $2, $3)`, org, address, status)
+	}
+	Apply(t, r.db, "020_email_unsubscribe.up.sql")
+	const left = `SELECT string_agg(email || ' ' || reason, ', ' ORDER BY email) FROM email_suppressions`
+	r.want("out@example.test unsubscribed, spam@example.test complained", left)
+	r.again("020_email_unsubscribe")
+	r.want("out@example.test unsubscribed, spam@example.test complained", left)
+	r.exec(`UPDATE email_subscribers SET status = 'unsubscribed' WHERE email = 'In@example.test'`)
+	r.want("3", `SELECT COUNT(*) FROM email_suppressions`)
+}

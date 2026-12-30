@@ -2,6 +2,7 @@ package http
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -89,6 +90,10 @@ func (h *MarketingFeaturesHandler) AddSubscriber(c *gin.Context) {
 	}
 
 	subscriber, err := h.emailService.AddSubscriber(c.Request.Context(), organizationID(c), req.Email, req.FirstName, req.LastName, req.Source, req.ListIDs)
+	if errors.Is(err, service.ErrInvalidEmailAddress) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	if err != nil {
 		respondError(c, err, "Email list not found")
 		return

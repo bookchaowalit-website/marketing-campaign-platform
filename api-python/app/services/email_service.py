@@ -111,11 +111,6 @@ class EmailService:
         html = self._verification_template(verification_url)
         return await self.send_email(to, "Verify Your Email", html)
 
-    async def send_marketing_newsletter(self, to: str, content: dict) -> bool:
-        """Send marketing newsletter email"""
-        html = self._newsletter_template(content)
-        return await self.send_email(to, content.get("subject", "Marketing Update"), html)
-
     def _password_reset_template(self, reset_url: str) -> str:
         return f"""
         <!DOCTYPE html>
@@ -175,40 +170,6 @@ class EmailService:
         </body>
         </html>
         """
-
-    def _newsletter_template(self, content: dict) -> str:
-        title = content.get("title", "Marketing Update")
-        body = content.get("body", "")
-        cta_url = content.get("cta_url", "")
-        cta_text = content.get("cta_text", "Learn More")
-
-        return f"""
-        <!DOCTYPE html>
-        <html>
-        <head>
-            <meta charset="UTF-8">
-            <style>
-                body {{ font-family: Arial, sans-serif; background: #f5f5f5; margin: 0; padding: 20px; }}
-                .container {{ max-width: 600px; margin: 0 auto; background: white; border-radius: 8px; overflow: hidden; }}
-                .header {{ background: linear-gradient(135deg, #f093fb, #f5576c); color: white; padding: 40px 20px; text-align: center; }}
-                .content {{ padding: 40px 30px; }}
-                .button {{ display: inline-block; background: #f5576c; color: white; text-decoration: none; padding: 14px 32px; border-radius: 6px; margin: 20px 0; }}
-                .footer {{ background: #f8f9fa; padding: 20px; text-align: center; color: #666; font-size: 12px; }}
-            </style>
-        </head>
-        <body>
-            <div class="container">
-                <div class="header"><h1>📧 {title}</h1></div>
-                <div class="content">
-                    <p>{body}</p>
-                    {f'<p style="text-align: center;"><a href="{cta_url}" class="button">{cta_text}</a></p>' if cta_url else ''}
-                </div>
-                <div class="footer"><p>&copy; 2024 Marketing SaaS | <a href="{{unsubscribe_url}}">Unsubscribe</a></p></div>
-            </div>
-        </body>
-        </html>
-        """
-
 
 # Singleton instance
 _email_service: Optional[EmailService] = None

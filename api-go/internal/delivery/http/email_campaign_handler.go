@@ -2,7 +2,9 @@ package http
 
 import (
 	"errors"
+	"log"
 	"net/http"
+	"strings"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/application/service"
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
@@ -212,4 +214,50 @@ func (h *EmailCampaignHandler) TrackClick(c *gin.Context) {
 	// A click that cannot be counted still reaches its page.
 	_ = h.emailCampaignService.TrackEmailEvent(c.Request.Context(), sendID, "clicked", map[string]string{"url": redirectURL})
 	c.Redirect(http.StatusFound, redirectURL)
+}
+
+// ===========================
+// UNSUBSCRIBE (public, the signed link is the only proof)
+// ===========================
+
+// UnsubscribePage handles GET /api/v1/email/unsubscribe. Mail scanners open every
+// link, so it only shows the way to the button and changes nothing. The page asks
+// for JSON to know what to show.
+func (h *EmailCampaignHandler) UnsubscribePage(c *gin.Context) {
+	noStore(c)
+	already, err := h.emailCampaignService.CheckUnsubscribe(c.Request.Context(), c.Query("token"))
+	if err != nil {
+		unsubscribeError(c, err)
+		return
+	}
+	if strings.Contains(c.GetHeader("Accept"), "application/json") {
+		c.JSON(http.StatusOK, gin.H{"unsubscribed": already})
+		return
+	}
+	c.Redirect(http.StatusSeeOther, service.UnsubscribePage(c.Query("token")))
+}
+
+// Unsubscribe handles POST /api/v1/email/unsubscribe, from the button on the page
+// and from the one-click button of a mail program (RFC 8058).
+func (h *EmailCampaignHandler) Unsubscribe(c *gin.Context) {
+	noStore(c)
+	if err := h.emailCampaignService.Unsubscribe(c.Request.Context(), c.Query("token")); err != nil {
+		unsubscribeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"unsubscribed": true})
+}
+
+func noStore(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	c.Header("Referrer-Policy", "no-referrer")
+}
+
+func unsubscribeError(c *gin.Context, err error) {
+	if errors.Is(err, service.ErrInvalidUnsubscribeLink) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "This unsubscribe link is not valid"})
+		return
+	}
+	log.Printf("unsubscribe: %v", err)
+	c.JSON(http.StatusInternalServerError, gin.H{"error": "Unsubscribing did not work, please try again"})
 }

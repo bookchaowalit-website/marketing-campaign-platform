@@ -180,7 +180,11 @@ func NewRouter(db *sql.DB) *Router {
 	reportingService := service.NewReportingService(db)
 
 	// Initialize email campaign service (send, track, A/B testing)
-	emailCampaignSvc := service.NewEmailCampaignService(db, emailService)
+	unsubscribeLinks, err := service.NewUnsubscribeLinks(os.Getenv("UNSUBSCRIBE_SIGNING_KEY"), jwtSecret)
+	if err != nil {
+		log.Fatal(err)
+	}
+	emailCampaignSvc := service.NewEmailCampaignService(db, emailService, unsubscribeLinks)
 	emailCampaignHandler := NewEmailCampaignHandler(emailCampaignSvc)
 
 	// Initialize marketing features handler
@@ -405,6 +409,11 @@ func NewRouter(db *sql.DB) *Router {
 				emailTrack.GET("/open", emailCampaignHandler.TrackOpen)
 				emailTrack.GET("/click", emailCampaignHandler.TrackClick)
 			}
+
+			// Unsubscribing needs no login. It has no rate limit: mail programs send
+			// the one-click requests of many people from a few addresses.
+			v1.GET("/email/unsubscribe", emailCampaignHandler.UnsubscribePage)
+			v1.POST("/email/unsubscribe", emailCampaignHandler.Unsubscribe)
 
 			// Social Media (Legacy - marketing_features_handler)
 			social := protected.Group("/social")

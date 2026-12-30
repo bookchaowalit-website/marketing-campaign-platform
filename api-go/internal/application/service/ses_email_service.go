@@ -1,12 +1,20 @@
 package service
 
 import (
+	"bytes"
 	"fmt"
 	"log"
+	"mime"
+	"mime/multipart"
+	"mime/quotedprintable"
+	"net/mail"
+	"net/textproto"
+	"strings"
 
 	"github.com/aws/aws-sdk-go/aws"
 	"github.com/aws/aws-sdk-go/aws/session"
 	"github.com/aws/aws-sdk-go/service/ses"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
 )
 
 // SESEmailService implements EmailService using AWS SES
@@ -83,40 +91,64 @@ func (s *SESEmailService) SendWelcomeEmail(to, name string) error {
 	return s.sendEmail(to, subject, htmlContent)
 }
 
-// SendEmail sends a marketing email with custom subject and content
-func (s *SESEmailService) SendEmail(to, name, subject, htmlContent, textContent string) error {
-	from := fmt.Sprintf("%s <%s>", s.fromName, s.fromEmail)
-
-	input := &ses.SendEmailInput{
-		Source: aws.String(from),
-		Destination: &ses.Destination{
-			ToAddresses: []*string{aws.String(to)},
-		},
-		Message: &ses.Message{
-			Subject: &ses.Content{
-				Data:    aws.String(subject),
-				Charset: aws.String("UTF-8"),
-			},
-			Body: &ses.Body{
-				Html: &ses.Content{
-					Data:    aws.String(htmlContent),
-					Charset: aws.String("UTF-8"),
-				},
-				Text: &ses.Content{
-					Data:    aws.String(textContent),
-					Charset: aws.String("UTF-8"),
-				},
-			},
-		},
+// SendCampaignMail sends one marketing mail. Only the raw form of SES carries
+// headers of our own.
+func (s *SESEmailService) SendCampaignMail(m domain.CampaignMail) error {
+	raw, err := rawCampaignMail(s.fromName, s.fromEmail, m)
+	if err != nil {
+		return err
 	}
-
-	_, err := s.client.SendEmail(input)
+	_, err = s.client.SendRawEmail(&ses.SendRawEmailInput{
+		Source:       aws.String(s.fromEmail),
+		Destinations: []*string{aws.String(m.To)},
+		RawMessage:   &ses.RawMessage{Data: raw},
+	})
 	if err != nil {
 		return fmt.Errorf("failed to send marketing email via SES: %w", err)
 	}
-
-	log.Printf("Marketing email sent to %s via SES: %s", to, subject)
 	return nil
+}
+
+// rawCampaignMail writes the mail as it goes over the wire.
+func rawCampaignMail(fromName, fromEmail string, m domain.CampaignMail) ([]byte, error) {
+	headers, err := m.Headers()
+	if err != nil {
+		return nil, err
+	}
+	// A parsed address cannot smuggle in a second header or recipient.
+	to, err := mail.ParseAddress(m.To)
+	if err != nil {
+		return nil, fmt.Errorf("recipient address: %w", err)
+	}
+	var out bytes.Buffer
+	parts := multipart.NewWriter(&out)
+	fmt.Fprintf(&out, "From: %s\r\n", (&mail.Address{Name: fromName, Address: fromEmail}).String())
+	fmt.Fprintf(&out, "To: %s\r\n", (&mail.Address{Name: m.Name, Address: to.Address}).String())
+	fmt.Fprintf(&out, "Subject: %s\r\n", mime.QEncoding.Encode("utf-8", strings.Join(strings.Fields(m.Subject), " ")))
+	for _, header := range headers {
+		fmt.Fprintf(&out, "%s: %s\r\n", header.Name, header.Value)
+	}
+	fmt.Fprintf(&out, "MIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=%q\r\n\r\n", parts.Boundary())
+	for _, part := range [][2]string{{"text/plain", m.Text}, {"text/html", m.HTML}} {
+		w, err := parts.CreatePart(textproto.MIMEHeader{
+			"Content-Type":              {part[0] + "; charset=utf-8"},
+			"Content-Transfer-Encoding": {"quoted-printable"},
+		})
+		if err != nil {
+			return nil, err
+		}
+		body := quotedprintable.NewWriter(w)
+		if _, err := body.Write([]byte(part[1])); err != nil {
+			return nil, err
+		}
+		if err := body.Close(); err != nil {
+			return nil, err
+		}
+	}
+	if err := parts.Close(); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
 }
 
 // HTML Templates (same as SendGrid)

@@ -200,6 +200,8 @@ var publicRoutes = map[string]bool{
 	"POST /api/v1/auth/verify-email":            true,
 	"GET /api/v1/email/track/open":              true,
 	"GET /api/v1/email/track/click":             true,
+	"GET /api/v1/email/unsubscribe":             true,
+	"POST /api/v1/email/unsubscribe":            true,
 	"POST /api/v1/affiliates/track/click":       true,
 	"POST /api/v1/affiliates/track/signup":      true,
 	"POST /api/v1/affiliates/track/conversion":  true,

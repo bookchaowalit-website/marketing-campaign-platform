@@ -1,16 +1,15 @@
 package service
 
 import (
-	"os"
 	"strings"
 	"regexp"
 	"net/url"
 	"html"
+	"log"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
-	"math/rand"
 	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
@@ -23,13 +22,15 @@ import (
 type EmailCampaignService struct {
 	db           *sql.DB
 	emailService domain.EmailService
+	links        *UnsubscribeLinks
 }
 
 // NewEmailCampaignService creates a new email campaign service
-func NewEmailCampaignService(db *sql.DB, emailService domain.EmailService) *EmailCampaignService {
+func NewEmailCampaignService(db *sql.DB, emailService domain.EmailService, links *UnsubscribeLinks) *EmailCampaignService {
 	return &EmailCampaignService{
 		db:           db,
 		emailService: emailService,
+		links:        links,
 	}
 }
 
@@ -139,85 +140,76 @@ func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, orgID, cam
 		return errors.New("campaign has no linked lists")
 	}
 
-	// Update campaign status to sending
-	_, err = s.db.ExecContext(ctx, `
-		UPDATE email_campaigns SET status = 'sending', updated_at = NOW() WHERE id = $1
-	`, campaignID)
-	if err != nil {
-		return fmt.Errorf("failed to update campaign status: %w", err)
+	// Without links nobody could unsubscribe, so nothing starts.
+	if err := s.links.ready(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(campaign.HTMLContent) == "" && strings.TrimSpace(campaign.TextContent) == "" {
+		return errors.New("the campaign has no content")
 	}
 
-	// Get all active subscribers from the linked lists (deduplicated)
+	// One mail per address, also when it is stored twice with other letter case.
 	subscriberRows, err := s.db.QueryContext(ctx, `
-		SELECT DISTINCT es.id, es.email, COALESCE(es.first_name, ''), COALESCE(es.last_name, '')
+		SELECT DISTINCT ON (LOWER(BTRIM(es.email))) es.id, es.email, COALESCE(es.first_name, ''), COALESCE(es.last_name, '')
 		FROM email_subscribers es
 		JOIN email_list_subscribers els ON es.id = els.subscriber_id
-		WHERE els.list_id = ANY($1) AND es.status = 'active' AND es.organization_id = $2
+		WHERE els.list_id = ANY($1) AND es.organization_id = $2 AND `+mayGetCampaignMail+`
+		ORDER BY LOWER(BTRIM(es.email)), es.created_at, es.id
 	`, pq.Array(listIDs), orgID)
 	if err != nil {
-		s.db.ExecContext(ctx, `UPDATE email_campaigns SET status = 'failed', updated_at = NOW() WHERE id = $1`, campaignID)
 		return fmt.Errorf("failed to get subscribers: %w", err)
 	}
 	defer subscriberRows.Close()
 
-	type subscriber struct {
-		id        string
-		email     string
-		firstName string
-		lastName  string
-	}
-
+	type subscriber struct{ id, email, firstName, lastName string }
 	var subscribers []subscriber
 	for subscriberRows.Next() {
 		var sub subscriber
 		if err := subscriberRows.Scan(&sub.id, &sub.email, &sub.firstName, &sub.lastName); err != nil {
-			continue
+			return fmt.Errorf("failed to read a subscriber: %w", err)
 		}
 		subscribers = append(subscribers, sub)
 	}
-
+	if err := subscriberRows.Err(); err != nil {
+		return fmt.Errorf("failed to get subscribers: %w", err)
+	}
 	if len(subscribers) == 0 {
-		s.db.ExecContext(ctx, `UPDATE email_campaigns SET status = 'failed', updated_at = NOW() WHERE id = $1`, campaignID)
-		return errors.New("no active subscribers in linked lists")
+		return errors.New("nobody in the linked lists may get this mail")
 	}
 
-	// Update recipient count
+	// Update campaign status to sending
 	_, err = s.db.ExecContext(ctx, `
-		UPDATE email_campaigns SET recipient_count = $1, updated_at = NOW() WHERE id = $2
-	`, len(subscribers), campaignID)
+		UPDATE email_campaigns SET status = 'sending', recipient_count = $2, updated_at = NOW() WHERE id = $1
+	`, campaignID, len(subscribers))
 	if err != nil {
-		return fmt.Errorf("failed to update recipient count: %w", err)
+		return fmt.Errorf("failed to update campaign status: %w", err)
 	}
+	// From here on a closed browser tab must not leave the campaign half sent.
+	ctx = context.WithoutCancel(ctx)
 
 	// Send emails and create email_sends records
 	sentCount := 0
 	failedCount := 0
-	now := time.Now()
 
 	for _, sub := range subscribers {
-		// Create email_sends record
+		// The person may have unsubscribed since the list was read, so the same
+		// statement that records the mail checks again.
 		sendID := uuid.New().String()
-		_, err := s.db.ExecContext(ctx, `
+		recorded, err := s.db.ExecContext(ctx, `
 			INSERT INTO email_sends (id, campaign_id, subscriber_id, status, created_at)
-			VALUES ($1, $2, $3, 'pending', $4)
-		`, sendID, campaignID, sub.id, now)
+			SELECT $1, $2, es.id, 'pending', NOW() FROM email_subscribers es
+			WHERE es.id = $3 AND es.organization_id = $4 AND `+mayGetCampaignMail+`
+			ON CONFLICT (campaign_id, subscriber_id) DO NOTHING
+		`, sendID, campaignID, sub.id, orgID)
 		if err != nil {
-			// Skip if already exists (unique constraint)
+			failedCount++
 			continue
 		}
-
-		// Send email via email service
-		if s.emailService != nil {
-			err = s.emailService.SendEmail(
-				sub.email,
-				sub.firstName+" "+sub.lastName,
-				campaign.Subject,
-				s.tracked(campaign.HTMLContent, sendID, campaign.TrackingEnabled),
-				campaign.TextContent,
-			)
+		if n, err := recorded.RowsAffected(); err != nil || n == 0 {
+			continue // unsubscribed meanwhile, or this mail already went out
 		}
 
-		if err != nil {
+		if err := s.sendOne(campaign, sub.id, sendID, sub.email, strings.TrimSpace(sub.firstName+" "+sub.lastName)); err != nil {
 			// Update send record as failed
 			s.db.ExecContext(ctx, `
 				UPDATE email_sends SET status = 'bounced', send_error = $1, bounced_at = NOW()
@@ -242,7 +234,7 @@ func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, orgID, cam
 
 	// Update campaign status and stats
 	status := "sent"
-	if failedCount > 0 && sentCount == 0 {
+	if sentCount == 0 {
 		status = "failed"
 	}
 
@@ -254,8 +246,35 @@ func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, orgID, cam
 	if err != nil {
 		return fmt.Errorf("failed to update campaign stats: %w", err)
 	}
+	if status == "failed" {
+		return fmt.Errorf("no mail could be sent (%d failed)", failedCount)
+	}
 
 	return nil
+}
+
+// mayGetCampaignMail is the one rule for who may get a campaign mail. It reads
+// the subscriber as "es".
+const mayGetCampaignMail = `es.status = 'active' AND NOT EXISTS (
+	SELECT 1 FROM email_suppressions x
+	WHERE x.organization_id = es.organization_id AND x.email = LOWER(BTRIM(es.email)))`
+
+// sendOne sends one mail with its unsubscribe link, or does not send it.
+func (s *EmailCampaignService) sendOne(campaign domain.EmailCampaign, subscriberID, sendID, address, name string) error {
+	link, err := s.links.address(UnsubscribeTarget{OrganizationID: campaign.OrganizationID, SubscriberID: subscriberID, SendID: sendID})
+	if err != nil {
+		return err
+	}
+	// The unsubscribe link is added last, so the click counter does not touch it.
+	htmlContent, textContent, err := withUnsubscribeLink(
+		s.tracked(campaign.HTMLContent, sendID, campaign.TrackingEnabled), campaign.TextContent, link)
+	if err != nil {
+		return err
+	}
+	return s.emailService.SendCampaignMail(domain.CampaignMail{
+		To: address, Name: name, Subject: campaign.Subject,
+		HTML: htmlContent, Text: textContent, UnsubscribeURL: link,
+	})
 }
 
 // ===========================
@@ -341,9 +360,10 @@ func (s *EmailCampaignService) TrackEmailEvent(ctx context.Context, sendID strin
 	`, sendID, eventType, text("bounce_type"), text("bounce_reason")); err != nil {
 		return fmt.Errorf("failed to update send record: %w", err)
 	}
-	if eventType == "unsubscribed" {
-		if _, err := tx.ExecContext(ctx, `UPDATE email_subscribers SET status = 'unsubscribed', unsubscribed_at = NOW() WHERE id = $1`, subscriberID); err != nil {
-			return fmt.Errorf("failed to unsubscribe: %w", err)
+	// Someone who reports the mail as spam does not want the next one either.
+	if eventType == "unsubscribed" || eventType == "complained" {
+		if err := stopCampaignMail(ctx, tx, orgID, subscriberID, eventType); err != nil {
+			return err
 		}
 	}
 	rate := ""
@@ -356,6 +376,65 @@ func (s *EmailCampaignService) TrackEmailEvent(ctx context.Context, sendID strin
 		return fmt.Errorf("failed to update the campaign: %w", err)
 	}
 	return tx.Commit()
+}
+
+// stopCampaignMail takes a person out of every campaign of the organization. The
+// database keeps the address in email_suppressions, see migration 020.
+func stopCampaignMail(ctx context.Context, tx *sql.Tx, orgID, subscriberID, reason string) error {
+	_, err := tx.ExecContext(ctx, `
+		UPDATE email_subscribers p SET status = $3, unsubscribed_at = COALESCE(p.unsubscribed_at, NOW()), updated_at = NOW()
+		FROM email_subscribers me
+		WHERE me.id = $1 AND me.organization_id = $2
+			AND p.organization_id = $2 AND LOWER(BTRIM(p.email)) = LOWER(BTRIM(me.email))
+			AND p.status NOT IN ('unsubscribed', 'complained')
+	`, subscriberID, orgID, reason)
+	if err != nil {
+		return fmt.Errorf("failed to unsubscribe: %w", err)
+	}
+	return nil
+}
+
+// CheckUnsubscribe tells whether a link is good and whether the person already
+// left. It changes nothing: mail scanners open every link.
+func (s *EmailCampaignService) CheckUnsubscribe(ctx context.Context, signed string) (already bool, err error) {
+	target, err := s.links.Read(signed)
+	if err != nil {
+		return false, err
+	}
+	err = s.db.QueryRowContext(ctx, `
+		SELECT es.status IN ('unsubscribed', 'complained') FROM email_subscribers es WHERE es.id = $1 AND es.organization_id = $2
+	`, target.SubscriberID, target.OrganizationID).Scan(&already)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrInvalidUnsubscribeLink
+	}
+	return already, err
+}
+
+// Unsubscribe takes the person behind a link out. Calling it again is harmless.
+func (s *EmailCampaignService) Unsubscribe(ctx context.Context, signed string) error {
+	if _, err := s.CheckUnsubscribe(ctx, signed); err != nil {
+		return err
+	}
+	target, err := s.links.Read(signed)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := stopCampaignMail(ctx, tx, target.OrganizationID, target.SubscriberID, "unsubscribed"); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	// The number on the campaign is only a number: the person is out already.
+	if err := s.TrackOrganizationEmailEvent(ctx, target.OrganizationID, target.SendID, "unsubscribed", nil); err != nil && !errors.Is(err, domain.ErrNotFound) {
+		log.Printf("unsubscribe: the campaign count was not updated: %v", err)
+	}
+	return nil
 }
 
 // ===========================
@@ -580,140 +659,6 @@ func (s *EmailCampaignService) CompleteABTest(ctx context.Context, orgID, testID
 	return &abTest, nil
 }
 
-// SendABTestSample sends the A/B test to a random sample of subscribers
-func (s *EmailCampaignService) SendABTestSample(ctx context.Context, orgID, testID string) error {
-	var abTest ABTest
-	err := s.db.QueryRowContext(ctx, `
-		SELECT campaign_id_a, campaign_id_b, sample_size_percent, status
-		FROM email_campaign_ab_tests abt WHERE abt.id = $1
-			AND EXISTS (SELECT 1 FROM email_campaigns WHERE id = abt.campaign_id_a AND organization_id = $2)
-			AND EXISTS (SELECT 1 FROM email_campaigns WHERE id = abt.campaign_id_b AND organization_id = $2)
-	`, testID, orgID).Scan(&abTest.CampaignIDA, &abTest.CampaignIDB, &abTest.SampleSizePercent, &abTest.Status)
-	if err != nil {
-		return fmt.Errorf("A/B test: %w", tenant.NotFound(err))
-	}
-
-	if abTest.Status != "running" {
-		return errors.New("A/B test is not running")
-	}
-
-	// Get all subscriber IDs from both campaigns' lists
-	var listIDs []string
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT DISTINCT ecl.list_id
-		FROM email_campaign_lists ecl
-		WHERE ecl.campaign_id = $1 OR ecl.campaign_id = $2
-	`, abTest.CampaignIDA, abTest.CampaignIDB)
-	if err != nil {
-		return fmt.Errorf("failed to get campaign lists: %w", err)
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var listID string
-		if err := rows.Scan(&listID); err != nil {
-			continue
-		}
-		listIDs = append(listIDs, listID)
-	}
-
-	if len(listIDs) == 0 {
-		return errors.New("no linked lists found for A/B test campaigns")
-	}
-
-	// Get all active subscribers
-	type subscriber struct {
-		id        string
-		email     string
-		firstName string
-		lastName  string
-	}
-
-	subscriberRows, err := s.db.QueryContext(ctx, `
-		SELECT DISTINCT es.id, es.email, es.first_name, es.last_name
-		FROM email_subscribers es
-		JOIN email_list_subscribers els ON es.id = els.subscriber_id
-		WHERE els.list_id = ANY($1) AND es.status = 'active' AND es.organization_id = $2
-	`, pq.Array(listIDs), orgID)
-	if err != nil {
-		return fmt.Errorf("failed to get subscribers: %w", err)
-	}
-	defer subscriberRows.Close()
-
-	var subscribers []subscriber
-	for subscriberRows.Next() {
-		var sub subscriber
-		if err := subscriberRows.Scan(&sub.id, &sub.email, &sub.firstName, &sub.lastName); err != nil {
-			continue
-		}
-		subscribers = append(subscribers, sub)
-	}
-
-	if len(subscribers) == 0 {
-		return errors.New("no active subscribers found")
-	}
-
-	// Shuffle and split
-	rand.Shuffle(len(subscribers), func(i, j int) {
-		subscribers[i], subscribers[j] = subscribers[j], subscribers[i]
-	})
-
-	sampleSize := len(subscribers) * abTest.SampleSizePercent / 100
-	if sampleSize < 2 {
-		sampleSize = 2
-	}
-	halfSample := sampleSize / 2
-
-	groupA := subscribers[:halfSample]
-	groupB := subscribers[halfSample:sampleSize]
-
-	// Send to group A
-	for _, sub := range groupA {
-		sendID := uuid.New().String()
-		s.db.ExecContext(ctx, `
-			INSERT INTO email_sends (id, campaign_id, subscriber_id, status, created_at)
-			VALUES ($1, $2, $3, 'pending', NOW())
-		`, sendID, abTest.CampaignIDA, sub.id)
-
-		if s.emailService != nil {
-			var campaign domain.EmailCampaign
-			s.db.QueryRowContext(ctx, `
-				SELECT id, name, subject, html_content, text_content FROM email_campaigns WHERE id = $1
-			`, abTest.CampaignIDA).Scan(&campaign.ID, &campaign.Name, &campaign.Subject, &campaign.HTMLContent, &campaign.TextContent)
-
-			s.emailService.SendEmail(sub.email, sub.firstName+" "+sub.lastName, campaign.Subject, campaign.HTMLContent, campaign.TextContent)
-		}
-
-		s.db.ExecContext(ctx, `
-			UPDATE email_sends SET status = 'sent', sent_at = NOW() WHERE id = $1
-		`, sendID)
-	}
-
-	// Send to group B
-	for _, sub := range groupB {
-		sendID := uuid.New().String()
-		s.db.ExecContext(ctx, `
-			INSERT INTO email_sends (id, campaign_id, subscriber_id, status, created_at)
-			VALUES ($1, $2, $3, 'pending', NOW())
-		`, sendID, abTest.CampaignIDB, sub.id)
-
-		if s.emailService != nil {
-			var campaign domain.EmailCampaign
-			s.db.QueryRowContext(ctx, `
-				SELECT id, name, subject, html_content, text_content FROM email_campaigns WHERE id = $1
-			`, abTest.CampaignIDB).Scan(&campaign.ID, &campaign.Name, &campaign.Subject, &campaign.HTMLContent, &campaign.TextContent)
-
-			s.emailService.SendEmail(sub.email, sub.firstName+" "+sub.lastName, campaign.Subject, campaign.HTMLContent, campaign.TextContent)
-		}
-
-		s.db.ExecContext(ctx, `
-			UPDATE email_sends SET status = 'sent', sent_at = NOW() WHERE id = $1
-		`, sendID)
-	}
-
-	return nil
-}
-
 // LinkInCampaign tells whether a send's own mail holds the link. The click route
 // is public and redirects, so any other address would lend our name to it.
 func (s *EmailCampaignService) LinkInCampaign(ctx context.Context, sendID, link string) (bool, error) {
@@ -749,7 +694,7 @@ var campaignLink = regexp.MustCompile(`https?://[^\s"'<>]+`)
 // tracked adds the pixel that reports an open and sends the links of a mail
 // through the click counter. FRONTEND_URL is where recipients reach the API.
 func (s *EmailCampaignService) tracked(content, sendID string, enabled bool) string {
-	base := strings.TrimRight(os.Getenv("FRONTEND_URL"), "/")
+	base := publicBase()
 	if !enabled || base == "" || content == "" {
 		return content
 	}
