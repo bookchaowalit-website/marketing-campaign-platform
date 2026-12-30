@@ -97,6 +97,10 @@ const lightThemeOptions: ThemeOptions = {
         },
       },
     },
+    MuiTableContainer: {
+      // An empty table's message is measured against the part of the table that shows.
+      styleOverrides: { root: { '&:has(.empty-state)': { containerType: 'inline-size' } } },
+    },
     MuiDrawer: {
       styleOverrides: {
         paper: {
@@ -205,6 +209,10 @@ const darkThemeOptions: ThemeOptions = {
           backgroundColor: '#1e293b',
         },
       },
+    },
+    MuiTableContainer: {
+      // An empty table's message is measured against the part of the table that shows.
+      styleOverrides: { root: { '&:has(.empty-state)': { containerType: 'inline-size' } } },
     },
     MuiDrawer: {
       styleOverrides: {
