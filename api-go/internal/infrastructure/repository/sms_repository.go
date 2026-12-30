@@ -293,6 +293,37 @@ func (r *smsSubscriberRepository) OptOut(orgID, id string, reason string) error 
 	return tenant.Affected(result, err)
 }
 
+func (r *smsSubscriberRepository) OptOutCode(orgID, id, fresh string) (string, error) {
+	var code string
+	err := r.db.QueryRow(`
+		UPDATE sms_subscribers SET opt_out_code = COALESCE(opt_out_code, $3)
+		WHERE id = $1 AND org_id = $2 AND status = 'active' RETURNING opt_out_code
+	`, id, orgID, fresh).Scan(&code)
+	return code, tenant.NotFound(err)
+}
+
+func (r *smsSubscriberRepository) OptedOutByCode(ctx context.Context, code string) (bool, error) {
+	var out bool
+	err := r.db.QueryRowContext(ctx, `SELECT status = 'opted_out' FROM sms_subscribers WHERE opt_out_code = $1`, code).Scan(&out)
+	return out, tenant.NotFound(err)
+}
+
+// OptOutByCode counts a person once, on the list and on the campaign that was last sent to them.
+func (r *smsSubscriberRepository) OptOutByCode(ctx context.Context, code string) error {
+	_, err := r.db.ExecContext(ctx, `
+		WITH person AS (
+			UPDATE sms_subscribers SET status = 'opted_out', opted_out_at = NOW(), opt_out_reason = 'link in a message', updated_at = NOW()
+			WHERE opt_out_code = $1 AND status <> 'opted_out' RETURNING id, list_id
+		), list AS (
+			UPDATE sms_lists SET subscriber_count = GREATEST(subscriber_count - 1, 0), updated_at = NOW()
+			WHERE id = (SELECT list_id FROM person)
+		)
+		UPDATE sms_campaigns SET opt_out_count = COALESCE(opt_out_count, 0) + 1 WHERE id = (
+			SELECT campaign_id FROM sms_logs WHERE subscriber_id = (SELECT id FROM person) AND status <> 'failed' ORDER BY created_at DESC LIMIT 1)
+	`, code)
+	return err
+}
+
 // ===========================
 // SMS CAMPAIGN REPOSITORY
 // ===========================

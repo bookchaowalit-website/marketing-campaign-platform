@@ -118,11 +118,16 @@ func (h *SMSHandler) AddSubscriber(c *gin.Context) {
 		return
 	}
 
+	phone, ok := domain.PhoneNumber(req.Phone)
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Write the number with its country code, for example +66 81 234 5678"})
+		return
+	}
 	orgID := organizationID(c)
 
 	subscriber := &domain.SMSSubscriber{
 		OrganizationID: orgID,
-		Phone:          req.Phone,
+		Phone:          phone,
 		FirstName:      req.FirstName,
 		LastName:       req.LastName,
 		ListID:         req.ListID,

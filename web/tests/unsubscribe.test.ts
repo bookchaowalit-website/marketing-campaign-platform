@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { LinkNotValidError, checkUnsubscribe, unsubscribe } from "../src/lib/unsubscribe-api.ts";
+import { LinkNotValidError, checkStop, checkUnsubscribe, stopSMS, unsubscribe } from "../src/lib/unsubscribe-api.ts";
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; });
@@ -20,6 +20,14 @@ describe("the unsubscribe page", () => {
     assert.deepEqual(await checkUnsubscribe("a b"), { unsubscribed: false });
     await unsubscribe("a b");
     const url = "/api/go/v1/email/unsubscribe?token=a%20b";
+    assert.deepEqual(calls, [{ url, method: "GET" }, { url, method: "POST" }]);
+  });
+
+  it("does the same for the link in an SMS", async () => {
+    const calls = answer(200, { unsubscribed: false });
+    await checkStop("a/b");
+    await stopSMS("a/b");
+    const url = "/api/go/v1/sms/stop?code=a%2Fb";
     assert.deepEqual(calls, [{ url, method: "GET" }, { url, method: "POST" }]);
   });
 

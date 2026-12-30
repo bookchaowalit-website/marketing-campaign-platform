@@ -95,12 +95,20 @@ func (l *UnsubscribeLinks) Read(signed string) (UnsubscribeTarget, error) {
 // publicBase is where recipients reach the application (FRONTEND_URL).
 func publicBase() string { return strings.TrimRight(os.Getenv("FRONTEND_URL"), "/") }
 
+// checkPublicBase also refuses what would swallow the path of a link.
+func checkPublicBase() error {
+	if strings.ContainsAny(publicBase(), "?#") {
+		return errors.New("the address must not hold a ? or a #")
+	}
+	return domain.CheckPublicURL(publicBase())
+}
+
 // ready tells whether links can be made at all, before a campaign starts.
 func (l *UnsubscribeLinks) ready() error {
 	if l == nil || len(l.keys) == 0 {
 		return domain.ErrNoUnsubscribeLink
 	}
-	if err := domain.CheckPublicURL(publicBase()); err != nil {
+	if err := checkPublicBase(); err != nil {
 		return fmt.Errorf("%w: FRONTEND_URL: %v", domain.ErrNoUnsubscribeLink, err)
 	}
 	return nil

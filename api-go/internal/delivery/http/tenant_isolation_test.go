@@ -224,6 +224,8 @@ var publicRoutes = map[string]bool{
 	"GET /api/v1/email/track/click":             true,
 	"GET /api/v1/email/unsubscribe":             true,
 	"POST /api/v1/email/unsubscribe":            true,
+	"GET /api/v1/sms/stop":                      true,
+	"POST /api/v1/sms/stop":                     true,
 	"POST /api/v1/affiliates/track/click":       true,
 	"POST /api/v1/affiliates/track/signup":      true,
 	"POST /api/v1/affiliates/track/conversion":  true,

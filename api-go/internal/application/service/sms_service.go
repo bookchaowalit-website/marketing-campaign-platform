@@ -98,6 +98,9 @@ func (s *SMSService) CreateCampaign(ctx context.Context, c *domain.SMSCampaign) 
 	if err := checkBudget(c.PlannedBudget); err != nil {
 		return err
 	}
+	if err := checkSMSLength(c.MessageTemplate); err != nil {
+		return err
+	}
 	c.Status = "draft"
 	return s.campaignRepo.Create(c)
 }
@@ -106,6 +109,9 @@ func (s *SMSService) CreateCampaign(ctx context.Context, c *domain.SMSCampaign) 
 // it to draft when the message, the list, the time or the budget changed.
 func (s *SMSService) UpdateCampaign(ctx context.Context, c *domain.SMSCampaign) (*domain.SMSCampaign, error) {
 	if err := checkBudget(c.PlannedBudget); err != nil {
+		return nil, err
+	}
+	if err := checkSMSLength(c.MessageTemplate); err != nil {
 		return nil, err
 	}
 	if err := s.campaignRepo.UpdateContent(c); err != nil {
@@ -135,6 +141,10 @@ func (s *SMSService) SendCampaign(ctx context.Context, orgID, id string) error {
 		return errors.New("campaign must have a list assigned")
 	}
 	if err := requireProvider(s.twilioClient != nil, "SMS", "SMS_PROVIDER"); err != nil {
+		return err
+	}
+
+	if err := checkStopLink(s.twilioClient != nil); err != nil {
 		return err
 	}
 
@@ -172,6 +182,18 @@ func (s *SMSService) SendCampaign(ctx context.Context, orgID, id string) error {
 	}
 
 	for _, sub := range subscribers {
+		message := replaceTemplateVar(campaign.MessageTemplate, "first_name", sub.FirstName)
+		message = replaceTemplateVar(message, "last_name", sub.LastName)
+		message, err := s.withStopLink(orgID, sub.ID, message)
+		if errors.Is(err, domain.ErrNotFound) {
+			continue // left since the list was read
+		}
+		if err != nil {
+			log.Printf("SMS campaign %s: a message was not sent, its stop link was not made: %v", id, err)
+			failedCount++
+			continue
+		}
+
 		logEntry := &domain.SMSLog{
 			CampaignID:   id,
 			SubscriberID: &sub.ID,
@@ -183,11 +205,6 @@ func (s *SMSService) SendCampaign(ctx context.Context, orgID, id string) error {
 			failedCount++
 			continue
 		}
-
-		// Replace template variables
-		message := campaign.MessageTemplate
-		message = replaceTemplateVar(message, "first_name", sub.FirstName)
-		message = replaceTemplateVar(message, "last_name", sub.LastName)
 
 		// Send via Twilio
 		if s.twilioClient != nil {
