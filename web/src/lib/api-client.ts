@@ -500,6 +500,16 @@ export const approvalApi = {
   respond: async (id: string, data: { action: string; comments: string }) => { const r = await apiGo.post(`/v1/approval/requests/${id}/respond`, data); return r.data; },
 };
 
+// The steps between a campaign and its approval
+export type CampaignKind = 'email' | 'sms';
+export type ApprovalStep = 'submit' | 'approve' | 'reject';
+export const campaignApprovalApi = {
+  step: async (kind: CampaignKind, id: string, step: ApprovalStep, reason?: string) => {
+    const r = await apiGo.post(`/v1/${kind}/campaigns/${id}/${step}`, step === 'reject' ? { reason } : undefined);
+    return r.data;
+  },
+};
+
 // Email Campaign API (Complete)
 export const emailCampaignApi = {
   sendCampaign: async (id: string) => apiGo.post(`/v1/email/campaigns/${id}/send`),
@@ -528,5 +538,6 @@ export const smsApi = {
   addSubscriber: async (data: any) => { const r = await apiGo.post('/v1/sms/subscribers', data); return r.data; },
   getCampaigns: async () => { const r = await apiGo.get('/v1/sms/campaigns'); return r.data; },
   createCampaign: async (data: any) => { const r = await apiGo.post('/v1/sms/campaigns', data); return r.data; },
+  updateCampaign: async (id: string, data: any) => { const r = await apiGo.put(`/v1/sms/campaigns/${id}`, data); return r.data; },
   sendCampaign: async (id: string) => { const r = await apiGo.post(`/v1/sms/campaigns/${id}/send`); return r.data; },
 };

@@ -13,6 +13,9 @@ import {
 
 // Marketing Features API
 
+type EmailCampaignInput = { name: string; subject: string } & Partial<Pick<EmailCampaign,
+  'from_name' | 'from_email' | 'html_content' | 'list_ids' | 'utm_source' | 'utm_medium' | 'utm_campaign' | 'utm_content' | 'planned_budget'>>
+
 export const marketingApi = {
   // Email Marketing
   getEmailLists: async (): Promise<{ lists: EmailList[]; total: number }> => {
@@ -40,13 +43,23 @@ export const marketingApi = {
     return response.data
   },
 
-  getEmailCampaigns: async (limit = 20, offset = 0): Promise<{ campaigns: EmailCampaign[]; total: number }> => {
+  getEmailCampaigns: async (limit = 20, offset = 0): Promise<{ campaigns: EmailCampaign[]; total: number; can_approve: boolean }> => {
     const response = await apiGo.get(`/v1/email/campaigns?limit=${limit}&offset=${offset}`)
     return response.data
   },
 
-  createEmailCampaign: async (data: { name: string; subject: string; from_name?: string; from_email?: string; html_content?: string; list_ids?: string[] }): Promise<EmailCampaign> => {
+  createEmailCampaign: async (data: EmailCampaignInput): Promise<EmailCampaign> => {
     const response = await apiGo.post('/v1/email/campaigns', data)
+    return response.data
+  },
+
+  getEmailCampaign: async (id: string): Promise<EmailCampaign> => {
+    const response = await apiGo.get(`/v1/email/campaigns/${id}`)
+    return response.data
+  },
+
+  updateEmailCampaign: async (id: string, data: EmailCampaignInput): Promise<EmailCampaign> => {
+    const response = await apiGo.put(`/v1/email/campaigns/${id}`, data)
     return response.data
   },
 

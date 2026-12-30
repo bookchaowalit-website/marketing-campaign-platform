@@ -17,6 +17,7 @@ import CloseIcon from '@mui/icons-material/Close'
 import CampaignIcon from '@mui/icons-material/Campaign'
 import { unifiedCampaignApi } from '@/lib/api-client'
 import { useToast } from '@/hooks/useToast'
+import { serverMessage } from '@/lib/campaign-rules'
 import { ConfirmDialog, useConfirmDialog } from '@/components/ConfirmDialog'
 import { EmptyState } from '@/components/EmptyState'
 import { formatCurrency } from '@/lib/utils'
@@ -139,8 +140,8 @@ export default function UnifiedCampaignsPage() {
       queryClient.invalidateQueries({ queryKey: ['unified-campaigns'] })
       toast.success('Campaign approved')
     },
-    onError: () => {
-      toast.error('Failed to approve campaign')
+    onError: (error) => {
+      toast.error(serverMessage(error, 'Failed to approve campaign'))
     },
   })
 
@@ -152,8 +153,8 @@ export default function UnifiedCampaignsPage() {
       queryClient.invalidateQueries({ queryKey: ['unified-campaigns'] })
       toast.success('Campaign rejected')
     },
-    onError: () => {
-      toast.error('Failed to reject campaign')
+    onError: (error) => {
+      toast.error(serverMessage(error, 'Failed to reject campaign'))
     },
   })
 

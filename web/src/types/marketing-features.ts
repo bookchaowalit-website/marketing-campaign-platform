@@ -32,7 +32,16 @@ export interface ConsentEvidence {
   obtained_at: string
 }
 
-export interface EmailCampaign {
+/** Who asked for a campaign to go out and who decided. */
+export interface CampaignApprovalInfo {
+  submitted_at?: string
+  approved_at?: string
+  approved_by_name?: string
+  rejected_at?: string
+  rejection_reason?: string
+}
+
+export interface EmailCampaign extends CampaignApprovalInfo {
   id: string
   name: string
   subject: string
@@ -44,6 +53,15 @@ export interface EmailCampaign {
   open_rate: number
   click_rate: number
   created_at: string
+  html_content: string
+  list_ids?: string[]
+  from_name?: string
+  from_email?: string
+  utm_source: string
+  utm_medium: string
+  utm_campaign: string
+  utm_content: string
+  planned_budget: number
 }
 
 export interface SocialPost {

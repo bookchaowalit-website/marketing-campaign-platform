@@ -5,11 +5,9 @@ import { useState } from 'react'
 import {
   Box, Card, CardContent, Typography, Table, TableBody, TableCell, TableContainer,
   TableHead, TableRow, Chip, Button, Dialog, DialogTitle, DialogContent, DialogActions,
-  TextField, Tabs, Tab, Skeleton, IconButton, Pagination, TableSortLabel
+  TextField, Tabs, Tab, Skeleton, Pagination, TableSortLabel
 } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
-import SendIcon from '@mui/icons-material/Send'
-import DeleteIcon from '@mui/icons-material/Delete'
 import SmsIcon from '@mui/icons-material/Sms'
 import GroupIcon from '@mui/icons-material/Group'
 import { smsApi } from '@/lib/api-client'
@@ -18,6 +16,10 @@ import { TabPanel } from '@/components/TabPanel'
 import { EmptyState } from '@/components/EmptyState'
 import { LoadError } from '@/components/LoadError'
 import { formatCurrency } from '@/lib/utils'
+import { budgetProblem, serverMessage } from '@/lib/campaign-rules'
+import { CampaignActions, CampaignStatus } from '@/components/marketing/CampaignApproval'
+
+const emptySMS = { id: '', name: '', list_id: '', message: '', planned_budget: '0', scheduled_at: '' }
 
 export default function SMSPage() {
   const queryClient = useQueryClient()
@@ -35,7 +37,7 @@ export default function SMSPage() {
 
   const [listForm, setListForm] = useState({ name: '', description: '' })
   const [subscriberForm, setSubscriberForm] = useState({ phone: '', first_name: '', last_name: '', list_id: '' })
-  const [campaignForm, setCampaignForm] = useState({ name: '', list_id: '', message: '' })
+  const [campaignForm, setCampaignForm] = useState(emptySMS)
 
   const { data: listsData, isLoading: listsLoading, isError: listsFailed } = useQuery({
     queryKey: ['sms-lists'],
@@ -88,26 +90,34 @@ export default function SMSPage() {
     onError: () => toast.error('Failed to add subscriber'),
   })
 
-  const createCampaignMutation = useMutation({
-    mutationFn: async (data: typeof campaignForm) =>
-      smsApi.createCampaign({ name: data.name, list_id: data.list_id || undefined, message_template: data.message }),
+  const closeCampaign = () => {
+    setOpenCampaignDialog(false)
+    setCampaignForm(emptySMS)
+  }
+
+  const saveCampaignMutation = useMutation({
+    mutationFn: async ({ id, scheduled_at, ...data }: typeof campaignForm) => {
+      const request = {
+        name: data.name, list_id: data.list_id || undefined, message_template: data.message,
+        planned_budget: Number(data.planned_budget), scheduled_at: scheduled_at || undefined,
+      }
+      return id ? smsApi.updateCampaign(id, request) : smsApi.createCampaign(request)
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['sms-campaigns'] })
-      setOpenCampaignDialog(false)
-      setCampaignForm({ name: '', list_id: '', message: '' })
-      toast.success('Campaign created successfully')
+      closeCampaign()
+      toast.success('Campaign saved')
     },
-    onError: () => toast.error('Failed to create campaign'),
+    onError: (error) => toast.error(serverMessage(error, 'The campaign was not saved')),
   })
 
-  const sendCampaignMutation = useMutation({
-    mutationFn: async (id: string) => smsApi.sendCampaign(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['sms-campaigns'] })
-      toast.success('Campaign sent successfully')
-    },
-    onError: () => toast.error('Failed to send campaign'),
-  })
+  const editCampaign = (c: any) => {
+    setCampaignForm({
+      id: c.id, name: c.name, list_id: c.list_id ?? '', message: c.message,
+      planned_budget: String(c.planned_budget), scheduled_at: c.scheduled_at ?? '',
+    })
+    setOpenCampaignDialog(true)
+  }
 
   const getStatusColor = (status: string): 'success' | 'warning' | 'default' | 'info' | 'error' => {
     switch (status) {
@@ -146,7 +156,8 @@ export default function SMSPage() {
   // Validation for New Campaign
   const isCampaignFormValid =
     campaignForm.name.trim() !== '' &&
-    campaignForm.message.trim() !== ''
+    campaignForm.message.trim() !== '' &&
+    !budgetProblem(campaignForm.planned_budget)
 
   return (
     <Box>
@@ -336,19 +347,17 @@ export default function SMSPage() {
                               <Typography noWrap sx={{ maxWidth: 200 }}>{campaign.message}</Typography>
                             </TableCell>
                             <TableCell>
-                              <Chip label={campaign.status} size="small" color={getStatusColor(campaign.status)} />
+                              <CampaignStatus campaign={campaign} />
                             </TableCell>
                             <TableCell>{campaign.sent}</TableCell>
                             <TableCell>{campaign.delivered}</TableCell>
                             <TableCell>{campaign.failed}</TableCell>
                             <TableCell>{formatCurrency(campaign.cost)}</TableCell>
                             <TableCell>
-                              {campaign.status === 'draft' && (
-                                <IconButton size="small" onClick={() => sendCampaignMutation.mutate(campaign.id)}
-                                  title="Send" aria-label="Send campaign">
-                                  <SendIcon fontSize="small" />
-                                </IconButton>
-                              )}
+                              <CampaignActions
+                                kind="sms" campaign={campaign} canApprove={campaignsData?.can_approve === true} queryKey="sms-campaigns"
+                                onEdit={() => editCampaign(campaign)} send={smsApi.sendCampaign}
+                              />
                             </TableCell>
                           </TableRow>
                         ))
@@ -440,8 +449,8 @@ export default function SMSPage() {
       </Dialog>
 
       {/* New Campaign Dialog */}
-      <Dialog open={openCampaignDialog} onClose={() => setOpenCampaignDialog(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>New SMS Campaign</DialogTitle>
+      <Dialog open={openCampaignDialog} onClose={closeCampaign} maxWidth="sm" fullWidth>
+        <DialogTitle>{campaignForm.id ? 'Edit SMS campaign' : 'New SMS Campaign'}</DialogTitle>
         <DialogContent>
           <Box sx={{ pt: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
             <TextField
@@ -470,15 +479,25 @@ export default function SMSPage() {
               rows={4}
               value={campaignForm.message}
               onChange={(e) => setCampaignForm({ ...campaignForm, message: e.target.value })}
-              helperText="Supports variables: {{first_name}}, {{last_name}}, {{phone}}"
+              helperText="Supports variables: {{first_name}}, {{last_name}}"
+            />
+            <TextField
+              label="Planned budget"
+              type="number"
+              fullWidth
+              value={campaignForm.planned_budget}
+              onChange={(e) => setCampaignForm({ ...campaignForm, planned_budget: e.target.value })}
+              inputProps={{ min: 0, step: '0.01' }}
+              error={Boolean(budgetProblem(campaignForm.planned_budget))}
+              helperText={budgetProblem(campaignForm.planned_budget) ?? 'For information only. Nothing is spent.'}
             />
           </Box>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setOpenCampaignDialog(false)}>Cancel</Button>
-          <Button variant="contained" onClick={() => createCampaignMutation.mutate(campaignForm)}
-            disabled={!isCampaignFormValid || createCampaignMutation.isPending}>
-            {createCampaignMutation.isPending ? 'Creating...' : 'Create Campaign'}
+          <Button onClick={closeCampaign}>Cancel</Button>
+          <Button variant="contained" onClick={() => saveCampaignMutation.mutate(campaignForm)}
+            disabled={!isCampaignFormValid || saveCampaignMutation.isPending}>
+            {saveCampaignMutation.isPending ? 'Saving...' : campaignForm.id ? 'Save' : 'Create Campaign'}
           </Button>
         </DialogActions>
       </Dialog>

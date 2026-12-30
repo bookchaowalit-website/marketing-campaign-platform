@@ -5,21 +5,20 @@ import { useState } from 'react'
 import {
   Box, Card, CardContent, Typography, Table, TableBody, TableCell, TableContainer,
   TableHead, TableRow, Chip, Button, Dialog, DialogTitle, DialogContent, DialogActions,
-  TextField, Tabs, Tab, Skeleton, IconButton, Grid, Select, MenuItem, FormControl,
-  InputLabel, LinearProgress, TableSortLabel,
+  TextField, Tabs, Tab, Skeleton, IconButton, MenuItem, LinearProgress, TableSortLabel,
   Alert,
 } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
-import SendIcon from '@mui/icons-material/Send'
 import BarChartIcon from '@mui/icons-material/BarChart'
 import ScienceIcon from '@mui/icons-material/Science'
 import EmailIcon from '@mui/icons-material/Email'
-import { campaignApi, emailCampaignApi } from '@/lib/api-client'
+import { emailCampaignApi } from '@/lib/api-client'
 import { marketingApi } from '@/lib/marketing-features-api'
 import { useToast } from '@/hooks/useToast'
 import { TabPanel } from '@/components/TabPanel'
 import { SubscribersPanel } from '@/components/marketing/SubscribersPanel'
-import { serverMessage } from '@/lib/campaign-rules'
+import { CampaignActions, CampaignStatus } from '@/components/marketing/CampaignApproval'
+import { EmailCampaignDialog } from '@/components/marketing/EmailCampaignDialog'
 import { EmptyState } from '@/components/EmptyState'
 import { formatNumber } from '@/lib/utils'
 
@@ -31,14 +30,11 @@ export default function EmailCampaignsPage() {
   const [order, setOrder] = useState<'asc' | 'desc'>('asc')
 
   // Dialog states
-  const [openCampaignDialog, setOpenCampaignDialog] = useState(false)
+  const [dialog, setDialog] = useState<{ id: string | null } | null>(null) // no ID: a new campaign
   const [openABTestDialog, setOpenABTestDialog] = useState(false)
   const [openAnalyticsModal, setOpenAnalyticsModal] = useState(false)
   const [analyticsData, setAnalyticsData] = useState<any>(null)
 
-  const [campaignForm, setCampaignForm] = useState({
-    name: '', subject: '', preheader: '', content: '', list_ids: [] as string[],
-  })
   const [abTestForm, setABTestForm] = useState({
     campaign_id_a: '', campaign_id_b: '', test_metric: 'open_rate',
   })
@@ -69,33 +65,6 @@ export default function EmailCampaignsPage() {
   }))
   const lists = listsData?.lists ?? []
   const abTests = abTestsData?.ab_tests ?? []
-
-  const createCampaignMutation = useMutation({
-    mutationFn: async (data: typeof campaignForm) => {
-      return marketingApi.createEmailCampaign({
-        name: data.name,
-        subject: data.subject,
-        html_content: data.content,
-        list_ids: data.list_ids,
-      } as any)
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['email-campaigns'] })
-      setOpenCampaignDialog(false)
-      setCampaignForm({ name: '', subject: '', preheader: '', content: '', list_ids: [] })
-      toast.success('Campaign created successfully')
-    },
-    onError: () => toast.error('Failed to create campaign'),
-  })
-
-  const sendCampaignMutation = useMutation({
-    mutationFn: async (id: string) => emailCampaignApi.sendCampaign(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['email-campaigns'] })
-      toast.success('Campaign sent successfully')
-    },
-    onError: (error) => toast.error(serverMessage(error, 'Failed to send campaign')),
-  })
 
   const createABTestMutation = useMutation({
     mutationFn: async (data: typeof abTestForm) => emailCampaignApi.createABTest(data),
@@ -185,7 +154,7 @@ export default function EmailCampaignsPage() {
           <Button
             variant="contained"
             startIcon={<AddIcon />}
-            onClick={() => setOpenCampaignDialog(true)}
+            onClick={() => setDialog({ id: null })}
           >
             New Campaign
           </Button>
@@ -209,7 +178,7 @@ export default function EmailCampaignsPage() {
       <TabPanel value={tabValue} index={0}>
         <Card>
           <CardContent>
-            {campaignsLoading ? <Skeleton height={300} /> : (
+            {campaignsLoading ? <Skeleton height={300} /> : campaignsFailed ? null : (
               <Box sx={{ overflowX: 'auto' }}>
                 <TableContainer>
                   <Table>
@@ -219,7 +188,7 @@ export default function EmailCampaignsPage() {
                           <TableSortLabel active={orderBy === 'name'} direction={order} onClick={() => handleSort('name')}>Name</TableSortLabel>
                         </TableCell>
                         <TableCell>Subject</TableCell>
-                        <TableCell>List</TableCell>
+                        <TableCell>Planned budget</TableCell>
                         <TableCell>Status</TableCell>
                         <TableCell>
                           <TableSortLabel active={orderBy === 'sent'} direction={order} onClick={() => handleSort('sent')}>Sent</TableSortLabel>
@@ -240,7 +209,7 @@ export default function EmailCampaignsPage() {
                       {campaigns.length === 0 ? (
                         <TableRow>
                           <TableCell colSpan={11} align="center">
-                            <EmptyState icon={EmailIcon} title="No campaigns found" description="Create your first email campaign to start reaching subscribers." actionLabel="New Campaign" onAction={() => setOpenCampaignDialog(true)} />
+                            <EmptyState icon={EmailIcon} title="No campaigns found" description="Create your first email campaign to start reaching subscribers." actionLabel="New Campaign" onAction={() => setDialog({ id: null })} />
                           </TableCell>
                         </TableRow>
                       ) : (
@@ -248,9 +217,9 @@ export default function EmailCampaignsPage() {
                           <TableRow key={campaign.id} hover>
                             <TableCell><Typography fontWeight="medium">{campaign.name}</Typography></TableCell>
                             <TableCell>{campaign.subject}</TableCell>
-                            <TableCell>{campaign.list_name || '-'}</TableCell>
+                            <TableCell>{formatNumber(campaign.planned_budget)}</TableCell>
                             <TableCell>
-                              <Chip label={campaign.status} size="small" color={getStatusColor(campaign.status)} />
+                              <CampaignStatus campaign={campaign} />
                             </TableCell>
                             <TableCell>{campaign.sent}</TableCell>
                             <TableCell>{campaign.opened}</TableCell>
@@ -259,12 +228,10 @@ export default function EmailCampaignsPage() {
                             <TableCell>{campaign.open_rate?.toFixed(1)}%</TableCell>
                             <TableCell>{campaign.click_rate?.toFixed(1)}%</TableCell>
                             <TableCell>
-                              {campaign.status === 'draft' && (
-                                <IconButton size="small" onClick={() => sendCampaignMutation.mutate(campaign.id)}
-                                  title="Send" aria-label="Send campaign">
-                                  <SendIcon fontSize="small" />
-                                </IconButton>
-                              )}
+                              <CampaignActions
+                                kind="email" campaign={campaign} canApprove={campaignsData?.can_approve === true} queryKey="email-campaigns"
+                                onEdit={() => setDialog({ id: campaign.id })} send={emailCampaignApi.sendCampaign}
+                              />
                               {campaign.status === 'sent' && (
                                 <IconButton size="small" onClick={() => handleViewAnalytics(campaign)}
                                   title="Analytics" aria-label="View analytics">
@@ -348,67 +315,7 @@ export default function EmailCampaignsPage() {
         <SubscribersPanel lists={lists} />
       </TabPanel>
 
-      {/* New Campaign Dialog */}
-      <Dialog open={openCampaignDialog} onClose={() => setOpenCampaignDialog(false)} maxWidth="md" fullWidth>
-        <DialogTitle>New Email Campaign</DialogTitle>
-        <DialogContent>
-          <Box sx={{ pt: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <TextField
-              label="Campaign Name"
-              fullWidth
-              value={campaignForm.name}
-              onChange={(e) => setCampaignForm({ ...campaignForm, name: e.target.value })}
-            />
-            <TextField
-              label="Subject Line"
-              fullWidth
-              value={campaignForm.subject}
-              onChange={(e) => setCampaignForm({ ...campaignForm, subject: e.target.value })}
-            />
-            <TextField
-              label="Preheader"
-              fullWidth
-              value={campaignForm.preheader}
-              onChange={(e) => setCampaignForm({ ...campaignForm, preheader: e.target.value })}
-              helperText="Preview text shown after subject line"
-            />
-            <FormControl fullWidth>
-              <InputLabel>Select Lists</InputLabel>
-              <Select
-                multiple
-                value={campaignForm.list_ids}
-                label="Select Lists"
-                onChange={(e) => setCampaignForm({ ...campaignForm, list_ids: e.target.value as string[] })}
-                renderValue={(selected) =>
-                  (selected as string[]).map((id) => lists.find((l: any) => l.id === id)?.name).filter(Boolean).join(', ')
-                }
-              >
-                {lists.map((list: any) => (
-                  <MenuItem key={list.id} value={list.id}>
-                    {list.name} ({list.mailable_count} of {list.subscriber_count} may get mail)
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-            <TextField
-              label="Content (HTML)"
-              fullWidth
-              multiline
-              rows={8}
-              value={campaignForm.content}
-              onChange={(e) => setCampaignForm({ ...campaignForm, content: e.target.value })}
-              placeholder="<html>Your email content here...</html>"
-            />
-          </Box>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setOpenCampaignDialog(false)}>Cancel</Button>
-          <Button variant="contained" onClick={() => createCampaignMutation.mutate(campaignForm)}
-            disabled={createCampaignMutation.isPending}>
-            {createCampaignMutation.isPending ? 'Creating...' : 'Create Campaign'}
-          </Button>
-        </DialogActions>
-      </Dialog>
+      {dialog && <EmailCampaignDialog id={dialog.id} lists={lists} onClose={() => setDialog(null)} />}
 
       {/* New A/B Test Dialog */}
       <Dialog open={openABTestDialog} onClose={() => setOpenABTestDialog(false)} maxWidth="sm" fullWidth>
