@@ -3,6 +3,8 @@ package service
 import (
 	"fmt"
 	"log"
+
+	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
 )
 
 // StubEmailService is a stub implementation for development
@@ -35,7 +37,10 @@ func (s *StubEmailService) SendWelcomeEmail(to, name string) error {
 	return nil
 }
 
-func (s *StubEmailService) SendEmail(to, name, subject, htmlContent, textContent string) error {
-	log.Printf("[STUB] Marketing email to %s (%s): %s", to, name, subject)
+func (s *StubEmailService) SendCampaignMail(mail domain.CampaignMail) error {
+	if _, err := mail.Headers(); err != nil {
+		return notSent(err)
+	}
+	log.Print("[STUB] Marketing email")
 	return nil
 }

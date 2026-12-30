@@ -38,7 +38,7 @@ flowchart LR
     T6["api-python/tests/test_auth.py"]
     T7["GitHub Actions run"]
     T8["api-go/internal/delivery/http/auth_campaign_test.go"]
-    T9["none"]
+    T9["api-python/tests/test_real_figures.py"]
   end
   AC1 --> M1 --> T1
   AC2 --> M2 --> T2
@@ -66,7 +66,8 @@ Sources: `specs/001-next16-ci-sentry/spec.md` §3, `PRODUCT.md` §Main user flow
 | ไม่มีใน spec: no demo credentials on login UI | `web/src/app/login/page.tsx` | `web/tests/no-demo-credentials.test.ts` | `92e0cf8` |
 | ไม่มีใน spec: build marker for deploy smoke | `web/src/app/api/health/route.ts`, `scripts/deploy-smoke.sh` | `web/tests/health.test.ts` | `8e1d0f7`, `60379ea` (ยังไม่เคยรันจริง) |
 | PRODUCT flow 1 register → JWT → authenticated request | `auth_service.go`, `auth_handler.go`, `middleware.go` | `auth_campaign_test.go` (7 top-level tests) | `8937ac2` |
-| PRODUCT flow 2 SEO response unwrap | `web/src/app/(dashboard)/seo/page.tsx`, `api-python/app/api/seo.py` | **gap**: ไม่มี test | `ddd9fb8` |
+| PRODUCT flow 2 SEO response unwrap | `web/src/app/(dashboard)/seo/page.tsx`, `api-python/app/api/seo.py` | `api-python/tests/test_real_figures.py` | 2026-12 |
+| ไม่มีใน spec: ตัวเลขทุกตัวมาจากข้อมูลที่บันทึกจริง | `dashboard_repository.go`, `analytics_service.py`, `web/src/app/(dashboard)/` | `dashboard_test.go`, `email_page_test.go`, `test_real_figures.py`, `web/tests/api-calls.test.ts` | 2026-12 |
 | PRODUCT flow 3 campaigns / affiliates / email / social via Go | handlers ใน `api-go/internal/delivery/http/` | campaign create; การแยก org ทุก route (`tenant_isolation_test.go`); พฤติกรรมอื่นของ affiliates/email/social **gap** | `b934a69` |
 | Tenant isolation | `middleware.go`, `organization.go`, `grpc/auth.go`, `017_tenant_isolation.up.sql`, `api-python/app/core/auth.py` | `tenant_isolation_test.go`, `tenant_membership_test.go`, `grpc/auth_test.go`, `testdb/migration_test.go`, `test_tenant_isolation.py` | 2026-12 |
 

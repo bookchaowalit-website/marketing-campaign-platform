@@ -51,7 +51,7 @@ class CompetitorService:
         if not db_competitor:
             return None
         
-        update_data = competitor.model_dump(exclude_unset=True)
+        update_data = competitor.model_dump(exclude_unset=True, exclude_none=True)
         for field, value in update_data.items():
             setattr(db_competitor, field, value)
         

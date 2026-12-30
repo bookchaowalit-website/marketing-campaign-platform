@@ -35,7 +35,7 @@ sequenceDiagram
 
 Sources: `web/src/lib/api-client.ts`, `web/src/hooks/useAuth.tsx`, `web/next.config.ts`, `api-go/internal/delivery/http/router.go`, `middleware.go`, `rate_limiter.go`, `auth_handler.go`, `campaign_handler.go`, `api-go/internal/application/service/auth_service.go`, `api-go/internal/infrastructure/repository/auth_repository.go`
 
-## 2. SEO metrics (web → api-python → provider หรือ mock)
+## 2. SEO metrics (web → api-python → provider)
 
 ```mermaid
 sequenceDiagram
@@ -53,17 +53,17 @@ sequenceDiagram
   else valid
     P->>S: get_seo_service
     alt no source configured
-      P->>P: SEOAnalyzer.get_domain_metrics mock
+      P-->>U: 503 No SEO data source is connected
     else source configured
       S->>X: httpx or Google client, per source
       X-->>S: metrics
+      P-->>U: 200 source and metrics, null when the source does not know
     end
-    P-->>U: 200 metrics object
     U->>U: seo page unwraps metrics, maps search_volume
   end
 ```
 
-Sources: `web/src/app/(dashboard)/seo/page.tsx`, `web/src/lib/api-client.ts` (`seoApi`), `api-python/app/main.py`, `api-python/app/core/auth.py`, `api-python/app/api/seo.py`, `api-python/app/services/seo_data_sources.py`, `api-python/app/services/seo_analyzer.py`
+Sources: `web/src/app/(dashboard)/seo/page.tsx`, `web/src/lib/api-client.ts` (`seoApi`), `api-python/app/main.py`, `api-python/app/core/auth.py`, `api-python/app/api/seo.py`, `api-python/app/services/seo_data_sources.py`
 
 ## 3. Admin ส่ง email campaign แล้วผู้รับเปิดและคลิก
 
@@ -77,6 +77,7 @@ sequenceDiagram
   actor R as Recipient mail client
   A->>G: POST /api/v1/email/campaigns/:id/send, Bearer, role admin
   G->>DB: load campaign and email_campaign_lists
+  Note over G: no provider and EMAIL_PROVIDER is not stub: 400, the campaign stays draft
   G->>DB: UPDATE email_campaigns status sending
   G->>DB: SELECT DISTINCT active subscribers of linked lists
   loop each subscriber, inside the HTTP request

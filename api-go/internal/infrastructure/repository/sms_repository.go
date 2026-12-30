@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"encoding/json"
 	"time"
 
@@ -312,8 +313,8 @@ func (r *smsCampaignRepository) Create(c *domain.SMSCampaign) error {
 	}
 
 	query := `
-		INSERT INTO sms_campaigns (id, org_id, list_id, name, message_template, status, scheduled_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		INSERT INTO sms_campaigns (id, org_id, list_id, name, message_template, status, scheduled_at, planned_budget)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 	`
 	now := time.Now()
 	c.ID = uuid.New().String()
@@ -321,22 +322,16 @@ func (r *smsCampaignRepository) Create(c *domain.SMSCampaign) error {
 	c.UpdatedAt = now
 
 	_, err := r.db.Exec(query, c.ID, c.OrganizationID, c.ListID, c.Name,
-		c.MessageTemplate, c.Status, c.ScheduledAt)
+		c.MessageTemplate, c.Status, c.ScheduledAt, c.PlannedBudget)
 	return err
 }
 
 func (r *smsCampaignRepository) GetByID(orgID, id string) (*domain.SMSCampaign, error) {
 	query := `
-		SELECT id, org_id, list_id, name, message_template, status, scheduled_at, sent_at,
-			sent_count, delivered_count, failed_count, opt_out_count, cost, created_at, updated_at
-		FROM sms_campaigns WHERE id = $1 AND org_id = $2
+		SELECT ` + smsCampaignColumns + ` FROM sms_campaigns c WHERE c.id = $1 AND c.org_id = $2
 	`
 	c := &domain.SMSCampaign{}
-	err := r.db.QueryRow(query, id, orgID).Scan(
-		&c.ID, &c.OrganizationID, &c.ListID, &c.Name, &c.MessageTemplate,
-		&c.Status, &c.ScheduledAt, &c.SentAt, &c.SentCount, &c.DeliveredCount,
-		&c.FailedCount, &c.OptOutCount, &c.Cost, &c.CreatedAt, &c.UpdatedAt,
-	)
+	err := r.db.QueryRow(query, id, orgID).Scan(smsCampaignFields(c)...)
 	if err != nil {
 		return nil, tenant.NotFound(err)
 	}
@@ -344,32 +339,16 @@ func (r *smsCampaignRepository) GetByID(orgID, id string) (*domain.SMSCampaign, 
 }
 
 func (r *smsCampaignRepository) ListByOrg(orgID, status string, limit, offset int) ([]*domain.SMSCampaign, int, error) {
-	countQuery := `SELECT COUNT(*) FROM sms_campaigns WHERE org_id = $1`
-	args := []interface{}{orgID}
-	argIdx := 2
-
-	if status != "" {
-		countQuery += ` AND status = $` + itoa(argIdx)
-		args = append(args, status)
-		argIdx++
-	}
-
 	var total int
-	if err := r.db.QueryRow(countQuery, args...).Scan(&total); err != nil {
+	if err := r.db.QueryRow(`SELECT COUNT(*) FROM sms_campaigns WHERE org_id = $1 AND ($2::text = '' OR status = $2::text)`, orgID, status).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 
-	query := `
-		SELECT id, org_id, list_id, name, message_template, status, scheduled_at, sent_at,
-			sent_count, delivered_count, failed_count, cost, created_at
-		FROM sms_campaigns WHERE org_id = $1`
-	if status != "" {
-		query += ` AND status = $2`
-	}
-	query += ` ORDER BY created_at DESC LIMIT $` + itoa(argIdx) + ` OFFSET $` + itoa(argIdx+1)
-	args = append(args, limit, offset)
-
-	rows, err := r.db.Query(query, args...)
+	rows, err := r.db.Query(`
+		SELECT `+smsCampaignColumns+` FROM sms_campaigns c
+		WHERE c.org_id = $1 AND ($2::text = '' OR c.status = $2::text)
+		ORDER BY c.created_at DESC LIMIT $3 OFFSET $4
+	`, orgID, status, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -378,17 +357,60 @@ func (r *smsCampaignRepository) ListByOrg(orgID, status string, limit, offset in
 	var campaigns []*domain.SMSCampaign
 	for rows.Next() {
 		c := &domain.SMSCampaign{}
-		err := rows.Scan(
-			&c.ID, &c.OrganizationID, &c.ListID, &c.Name, &c.MessageTemplate,
-			&c.Status, &c.ScheduledAt, &c.SentAt, &c.SentCount, &c.DeliveredCount,
-			&c.FailedCount, &c.Cost, &c.CreatedAt,
-		)
-		if err != nil {
+		if err := rows.Scan(smsCampaignFields(c)...); err != nil {
 			return nil, 0, err
 		}
 		campaigns = append(campaigns, c)
 	}
 	return campaigns, total, nil
+}
+
+// smsCampaignColumns reads the row "c" in the order of smsCampaignFields.
+const smsCampaignColumns = `c.id, c.org_id, c.list_id, c.name, c.message_template, c.status, c.scheduled_at, c.sent_at,
+	c.sent_count, c.delivered_count, c.failed_count, c.opt_out_count, c.cost, c.planned_budget, c.created_at, c.updated_at,
+	c.submitted_by, c.submitted_at, c.approved_by, COALESCE((SELECT u.full_name FROM users u WHERE u.id = c.approved_by), ''),
+	c.approved_at, c.rejected_by, c.rejected_at, COALESCE(c.rejection_reason, '')`
+
+func smsCampaignFields(c *domain.SMSCampaign) []any {
+	return []any{&c.ID, &c.OrganizationID, &c.ListID, &c.Name, &c.MessageTemplate, &c.Status, &c.ScheduledAt, &c.SentAt,
+		&c.SentCount, &c.DeliveredCount, &c.FailedCount, &c.OptOutCount, &c.Cost, &c.PlannedBudget, &c.CreatedAt, &c.UpdatedAt,
+		&c.SubmittedBy, &c.SubmittedAt, &c.ApprovedBy, &c.ApprovedByName, &c.ApprovedAt, &c.RejectedBy, &c.RejectedAt, &c.RejectionReason}
+}
+
+func (r *smsCampaignRepository) UpdateContent(c *domain.SMSCampaign) error {
+	if c.ListID != nil {
+		if err := tenant.RequireOwned(context.Background(), r.db, tenant.SMSLists, c.OrganizationID, *c.ListID); err != nil {
+			return err
+		}
+	}
+	err := tenant.Affected(r.db.Exec(`
+		UPDATE sms_campaigns SET name = $3, message_template = $4, list_id = $5, scheduled_at = $6, planned_budget = $7, updated_at = NOW()
+		WHERE id = $1 AND org_id = $2 AND status NOT IN ('sending', 'sent', 'cancelled')
+	`, c.ID, c.OrganizationID, c.Name, c.MessageTemplate, c.ListID, c.ScheduledAt, c.PlannedBudget))
+	return r.explain(err, c.OrganizationID, c.ID, domain.ErrWrongState)
+}
+
+func (r *smsCampaignRepository) StartSending(orgID, id string) (*domain.SMSCampaign, error) {
+	c := &domain.SMSCampaign{}
+	err := r.db.QueryRow(`
+		UPDATE sms_campaigns c SET status = 'sending', sent_at = NOW(), updated_at = NOW()
+		WHERE c.id = $1 AND c.org_id = $2 AND c.status = 'approved'
+		RETURNING `+smsCampaignColumns, id, orgID).Scan(smsCampaignFields(c)...)
+	if err != nil {
+		return nil, r.explain(tenant.NotFound(err), orgID, id, domain.ErrNotApproved)
+	}
+	return c, nil
+}
+
+// explain tells a campaign in the wrong state from one that does not exist.
+func (r *smsCampaignRepository) explain(err error, orgID, id string, wrongState error) error {
+	if !errors.Is(err, domain.ErrNotFound) {
+		return err
+	}
+	if missing := tenant.RequireOwned(context.Background(), r.db, tenant.SMSCampaigns, orgID, id); missing != nil {
+		return missing
+	}
+	return wrongState
 }
 
 func (r *smsCampaignRepository) Update(c *domain.SMSCampaign) error {
@@ -419,17 +441,14 @@ func (r *smsCampaignRepository) UpdateStatus(orgID, id, status string) error {
 }
 
 func (r *smsCampaignRepository) UpdateSendStats(orgID, id string, sentCount, deliveredCount, failedCount int, cost float64) error {
-	now := time.Now()
-	status := "sent"
-	if failedCount > 0 && sentCount == failedCount {
-		status = "failed"
-	} else if failedCount > 0 {
-		status = "sent"
-	}
+	// "failed" can be sent again, so it is only for a campaign of which nothing
+	// went out: a message that is still "pending" may have.
 	result, err := r.db.Exec(`
-		UPDATE sms_campaigns SET status=$1, sent_count=$2, delivered_count=$3,
-			failed_count=$4, cost=$5, updated_at=$6 WHERE id=$7 AND org_id=$8
-	`, status, sentCount, deliveredCount, failedCount, cost, now, id, orgID)
+		UPDATE sms_campaigns SET sent_count=$1, delivered_count=$2, failed_count=$3, cost=$4, updated_at=NOW(),
+			status = CASE WHEN $1::int > 0 OR EXISTS (SELECT 1 FROM sms_logs l WHERE l.campaign_id = sms_campaigns.id AND l.status = 'pending')
+				THEN 'sent' ELSE 'failed' END
+		WHERE id=$5 AND org_id=$6
+	`, sentCount, deliveredCount, failedCount, cost, id, orgID)
 	return tenant.Affected(result, err)
 }
 
@@ -536,10 +555,10 @@ func (r *smsLogRepository) ListBySubscriber(subscriberID string, limit, offset i
 func (r *smsLogRepository) UpdateStatus(id, status string, messageSID string, errMsg string) error {
 	now := time.Now()
 	query := `
-		UPDATE sms_logs SET status=$1, message_sid=$2, error_message=$3, updated_at=$4
+		UPDATE sms_logs SET status=$1, message_sid=$2, error_message=$3
 	`
-	args := []interface{}{status, messageSID, errMsg, now}
-	argIdx := 5
+	args := []interface{}{status, messageSID, errMsg}
+	argIdx := 4
 
 	if status == "sent" || status == "delivered" {
 		query += `, sent_at=$` + itoa(argIdx)

@@ -51,9 +51,7 @@ flowchart LR
     DEP --> R4["api/grpc_client.py"]
     R1 --> S1["services/competitor_service.py, SQLAlchemy models"]
     R2 --> S2["services/seo_data_sources.py GSC, Ahrefs, SEMrush"]
-    R2 --> S3["services/seo_analyzer.py mock fallback"]
-    R3 --> S4["services/analytics_service.py random data"]
-    R3 --> S5["services/predictive_analytics.py"]
+    R3 --> S4["services/analytics_service.py campaign totals from PostgreSQL"]
   end
   subgraph WEB["web"]
     LAYOUT["app/(dashboard)/layout.tsx client auth guard"] --> PAGES["app/(dashboard)/*/page.tsx"]

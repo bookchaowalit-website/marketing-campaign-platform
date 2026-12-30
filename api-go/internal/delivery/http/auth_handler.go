@@ -1,7 +1,9 @@
 package http
 
 import (
+	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/application/service"
 	"github.com/gin-gonic/gin"
@@ -42,6 +44,15 @@ type ForgotPasswordRequest struct {
 type ResetPasswordRequest struct {
 	Token       string `json:"token" binding:"required"`
 	NewPassword string `json:"new_password" binding:"required,min=8"`
+}
+
+type ChangePasswordRequest struct {
+	CurrentPassword string `json:"current_password" binding:"required"`
+	NewPassword     string `json:"new_password" binding:"required,min=8,max=72"`
+}
+
+type UpdateProfileRequest struct {
+	FullName string `json:"full_name" binding:"required,max=100"`
 }
 
 type VerifyEmailRequest struct {
@@ -110,6 +121,46 @@ func (h *AuthHandler) GetMe(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, user)
+}
+
+// UpdateMe handles PUT /api/v1/auth/me
+func (h *AuthHandler) UpdateMe(c *gin.Context) {
+	var req UpdateProfileRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	name := strings.TrimSpace(req.FullName)
+	if name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "full_name is required"})
+		return
+	}
+	user, err := h.authService.UpdateProfile(c.Request.Context(), c.GetString("user_id"), name)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "The profile could not be saved"})
+		return
+	}
+	c.JSON(http.StatusOK, user)
+}
+
+// ChangePassword handles POST /api/v1/auth/change-password. A wrong current
+// password is a 400: a 401 would tell the app that the session has ended.
+func (h *AuthHandler) ChangePassword(c *gin.Context) {
+	var req ChangePasswordRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "The new password needs 8 to 72 characters"})
+		return
+	}
+	response, err := h.authService.ChangePassword(c.Request.Context(), c.GetString("user_id"), req.CurrentPassword, req.NewPassword)
+	if errors.Is(err, service.ErrInvalidCredentials) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "The current password is not right"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "The password could not be changed"})
+		return
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 // RefreshToken handles POST /api/v1/auth/refresh

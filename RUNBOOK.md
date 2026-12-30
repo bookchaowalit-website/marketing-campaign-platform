@@ -1,141 +1,146 @@
-# Release / Runbook (BD-039) — bookmarketing
+# Runbook: marketing campaign platform
 
-**Date:** 2026-08-11  
-**Tier:** A flagship  
-**Status:** runbook for local build, run, health and rollback — fill env values only in private secrets store, never commit secrets.
+The web site, the Go API, the Python API and PostgreSQL on one machine with Docker Compose. There is
+no production host yet, and nothing in this repository deploys.
 
-## Build
+## What has been tried (2026-12-31)
 
-Needs Node.js 20.19 or newer on the 20 line, or 22.12 or newer (`@sentry/nextjs`), Go, and Docker for the database.
+| Part | Tried |
+|---|---|
+| Both APIs, the built web server and PostgreSQL 16 together, without Docker (`e2e/run.sh`) | Yes, all browser tests passed |
+| Migrations from an empty database, twice, two at once, and a failing one | Yes |
+| Backup, restore, refusal of a damaged file and of a database with data | Yes, with the scripts on PostgreSQL |
+| `docker/prod.sh check` and the messages for missing values | Yes |
+| Compose file and workflow syntax | Yes, parsed without Docker |
+| **Building the images and starting the containers** | **Not tried.** The CI job `production stack` does it |
+| Commands marked "not tried" below | Not tried |
+
+## Set up
+
+Needs Docker with Compose v2, git, bash, curl and openssl.
 
 ```bash
-npm ci                 # root: installs concurrently (used by `npm run dev`)
-(cd web && npm ci)     # web app dependencies
-npm run build          # Next.js production build of web/
-make -C api-go build   # Go API binary -> api-go/bin/marketing-api-go
+cp docker/prod.env.example docker/prod.env   # git-ignored
+chmod 600 docker/prod.env
+docker/prod.sh check                         # says what is missing
 ```
 
-## Configure (names only)
-
-| Variable class | Notes |
-|---|---|
-| Database URL | If backend present — never commit |
-| JWT / SECRET_KEY | Backend auth — rotate if leaked |
-| Public API base URL | Frontend `NEXT_PUBLIC_*` style |
-| OAuth / third-party | Optional; leave disabled for demos |
-
-Copy `api-go/.env.example` and `web/.env.example` to `.env` in the same folder
-and fill values locally. For `api-python` create `.env` with only the names that
-`api-python/app/core/config.py` declares: its example file also lists names the
-app does not declare, and the app refuses to start on those. **Do not** commit `.env`.
-
-## Run (local)
-
-Root `package.json` scripts:
-
-| Script | What it does |
-|---|---|
-| `npm run docker:up` | Starts only Postgres 15 (`docker/docker-compose.dev.yml`, port 5432) |
-| `npm run docker:down` | Stops the dev database container |
-| `npm run docker:full` | Builds and runs db + api-go + api-python + web (`docker/docker-compose.yml`) |
-| `npm run dev` | Runs `dev:web`, `dev:go` and `dev:python` together (concurrently) |
-| `npm run dev:web` | Next.js dev server on port 3000 |
-| `npm run dev:go` | `make -C api-go run`: HTTP on `PORT` (default 8080), gRPC on `GRPC_PORT` (default 9090) |
-| `npm run dev:python` | `make -C api-python run`: uvicorn on port 8081 |
-| `npm run proto:generate` | Regenerates gRPC code in `packages/grpc-protos` |
-
-Typical local flow (web + Go API):
-
-```bash
-npm ci && (cd web && npm ci)   # JS dependencies
-docker run -d --name marketing-saas-db-empty -p 127.0.0.1:5432:5432 \
-  -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=marketing_saas \
-  postgres:15-alpine \
-  && timeout 30 sh -c 'until docker exec marketing-saas-db-empty pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done' \
-  && make -C api-go migrate-up  # needs the golang-migrate CLI
-npm run dev:web                # one terminal
-npm run dev:go                 # another terminal
-```
-
-The three steps are one command on purpose: the migrations run only when this new container started and answers,
-so another Postgres on port 5432 is never changed. If the container name is taken (also after a failed first try), run
-`docker start marketing-saas-db-empty`, wait until it answers and then run `make -C api-go migrate-up`. Use a local Docker,
-not a remote context, and stop any other Postgres on port 5432 first: the migrations go to `localhost:5432` of this machine. If the database is not ready after 30 seconds, look at `docker logs marketing-saas-db-empty`;
-port 5432 may be in use by the other database (`npm run docker:down` stops it).
-
-Known gaps, so nobody loses time on them:
-
-- **Use the empty database above, not `npm run docker:up`.** That one loads
-  `docker/migrations/*.sql`, an older schema without `refresh_tokens` and
-  `users.email_verified`, so sign-up and login fail on it even though the health
-  checks pass. The Go migrations do not apply on top of it either.
-- **The Python API does not start from a clean checkout.** It imports
-  `app.grpc_client.*_pb2`, which is not in the repository, and
-  `npm run proto:generate` makes other modules in another folder. `npm run dev`
-  and `npm run docker:full` include it, so they do not come up whole.
-
-## Health check
-
-| Service | Check | Expected |
+| Name | Needed | What it is |
 |---|---|---|
-| api-go | `curl -fsS http://localhost:8080/health` | `{"status":"ok"}` |
-| api-python (see Known gaps) | `curl -fsS http://localhost:8081/health` | `{"status":"ok","service":"python-api"}` |
-| web | `curl -fsS -o /dev/null -w '%{http_code}' http://localhost:3000/` | `200` |
-| db (`docker:up`) | `docker compose -f docker/docker-compose.dev.yml ps` | `db` shows `healthy` (`pg_isready`) |
-| db (empty, `docker run`) | `docker exec marketing-saas-db-empty pg_isready -h 127.0.0.1 -U postgres` | `accepting connections` |
+| `POSTGRES_PASSWORD` | yes | `openssl rand -hex 32`. Used when the database is first created; changing it later also needs `ALTER ROLE` |
+| `JWT_SECRET` | yes | `openssl rand -hex 32`. Changing it signs everyone out |
+| `UNSUBSCRIBE_SIGNING_KEY` | advised | `openssl rand -hex 32`. Signs the unsubscribe links. Without it, changing `JWT_SECRET` breaks the links in sent mail |
+| `FRONTEND_URL` | yes | The address people open, for links in mail |
+| `WEB_PORT` | no | Port on this machine, 3000 if empty |
+| `EMAIL_PROVIDER`, `EMAIL_FROM_ADDRESS`, `EMAIL_FROM_NAME` | no | `sendgrid` or `ses`. Without it campaigns are refused, and links to reset a password are only in the `api-go` log |
+| `SENDGRID_API_KEY` / `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | with that provider | |
+| `TWILIO_*`, `FACEBOOK_APP_*` | no | Other services; empty means off |
+| `SHOPEE_PARTNER_ID`, `SHOPEE_PARTNER_KEY`, `SHOPEE_REDIRECT_URL` | no | Shopee affiliate account; off without ID and key (not tried) |
+| `TIKTOK_APP_ID`, `TIKTOK_APP_SECRET`, `TIKTOK_REDIRECT_URL` | no | TikTok Shop affiliate account; off without ID and secret (not tried) |
 
-## Rollback
+| Name | Needed | What it is |
+|---|---|---|
+| `GSC_CREDENTIALS_PATH` | no | Full path on this machine to the key file (JSON) of a Google service account that may read the site in Search Console. The file must be readable by user 10001 of the `api-python` container and is mounted read-only. Empty: the source is off (not tried) |
+| `GSC_SITE_URL` | with it | The property as Search Console names it, such as `https://example.com/` or `sc-domain:example.com`. Only this site can be read, and only by accounts with the admin role |
 
-**Never roll back to a version before `017_tenant_isolation` (commit `1a95dc6`) when the database holds real
-data.** That older code does not check which organization a record belongs to, so one customer could read and change
-another customer's records. No health check shows this. Fix forward instead, or keep the app stopped until a fix is
-ready. To test a version: `git merge-base --is-ancestor 1a95dc6 <previous-tag> && echo allowed`; go on only when it
-prints `allowed`.
+Budgets are kept in the currency of the organization, USD at sign-up. Another one is set once, before
+the first spend (not tried): `UPDATE organizations SET currency = 'THB' WHERE id = '...'`.
 
-1. Undo a migration only when the old app cannot run on the new schema; new
-   migrations should stay backward-compatible, so this step is usually skipped.
-   Do it **before** step 2, while the current release is still checked out: the
-   previous tag does not have the new migration's files, and `migrate` needs them.
-   - Stop the apps first.
-   - Read its `.down.sql`: many drop tables or columns and lose their data. For
-     example `016_campaigns_organization_id.down.sql` drops
-     `campaigns.organization_id`, losing every campaign's organization link.
-     `013_ppc_ads` and `014_sms_marketing` have no down file (one-way).
-   - The `.env` files do not set your shell. Set `DATABASE_URL` in the shell and
-     check that it names the database you mean:
-     `psql "${DATABASE_URL:?not set}" -c 'select current_database(), inet_server_addr()'`
-   - Read the newest migration of the previous tag; its number is `TARGET` below
-     (for `016_...` it is `16`):
-     `git ls-tree -r --name-only <previous-tag> -- api-go/migrations | grep up.sql | sort | tail -1`
-   - Read what the database has: `(cd api-go && migrate -path migrations -database "$DATABASE_URL" version)`.
-     Go on only when that number is higher than `TARGET` and not marked `dirty`;
-     when it is the same or lower there is nothing to undo. Stop if a migration
-     between the two has no down file.
-   - Back up to a new file and, only when that worked, undo them:
+Ahrefs and Semrush are not available yet and the production file passes no keys for them: the
+Ahrefs adapter calls the retired API v2 and the Semrush adapter sends wrong parameters. Lines for
+them in `prod.env` do nothing.
 
-     ```bash
-     (umask 077 && pg_dump -Fc -f ~/before-rollback-"$(date +%Y%m%d-%H%M%S)".dump "${DATABASE_URL:?not set}") \
-       && (cd api-go && migrate -path migrations -database "$DATABASE_URL" goto "${TARGET:?not set}")
-     ```
+## Start, stop, health (not tried)
 
-   `make -C api-go migrate-down` reverts **all** migrations; do not use it on
-   real data.
-2. Roll back the app and keep the existing database: redeploy the previous
-   container image or git tag/commit (locally: `git checkout <previous-tag>`,
-   `npm ci && (cd web && npm ci)`, then start web and api-go again against the same database).
-   Do not use `npm run docker:full` for this: its `db` service mounts the
-   volume at `/var/libgresql/data` (not Postgres's data folder), so it does not
-   keep the data and starts on a fresh, re-initialised database.
-3. Re-run the health checks above for web, api-go and the database in use.
-   Each must return the expected result. They do not read any table, so also log in
-   once on the web app with a test account and, for each table changed since the previous tag
-   that still exists, write one record through the web app or the API that owns it, with that API
-   running: a column that the old version does not know fails only on a write.
+```bash
+docker/prod.sh build     # images named after the current commit
+docker/prod.sh up        # migrates, starts, waits until the site answers
+docker/prod.sh status
+docker/prod.sh logs api-go
+docker/prod.sh down      # the data stays in the volume marketing-campaign_db_data
+```
 
-## Owner
+- Only the web site is published, on `127.0.0.1`. Put a proxy with TLS in front of it. The database
+  and the APIs have no port on the machine.
+- `migrate` runs first and exits with 0. If it fails the APIs do not start: read
+  `docker/prod.sh logs migrate`. A failed migration leaves nothing behind; correct it and start again.
+- A mail campaign in which some mails went out and some were refused is `sent`; the refused ones are
+  errors on the send records. A mail that may or may not have left (the connection dropped) is never
+  sent again and is not counted as sent.
+- Health: `curl -fsS http://127.0.0.1:3000/api/health`. It and `/health` of both APIs say that the
+  program runs, not that it reaches the database. To check everything, sign in and open Campaigns.
+- Never add `--volumes` to `down`: it deletes the database.
 
-Solo operator (bookchaowalit). No multi-person on-call.
+## First user
 
-## Non-claims
+1. Open the site and sign up. This makes the account and its organization.
+2. Email, SMS, ads and integrations need the admin role, which sign-up never gives:
+   `docker/prod.sh admin you@example.com` (not tried in Docker; the script itself was).
+3. Sign out and in again. The role is part of the session.
 
-Not proof of production uptime. Nested work may still be dirty or unpushed.
+This role counts in the whole installation, not in one organization. Give it only to people you trust.
+The account `admin@marketing.com` that the first migration adds is switched off by migration 018.
+
+## Backup and restore
+
+```bash
+docker/prod.sh backup /safe/place       # writes <name>.dump and <name>.dump.sha256
+```
+
+Copy both files to another machine. There is no schedule; add one with cron or a systemd timer. The
+files hold personal data and are readable only by the user who made them.
+
+Restore works only into an empty database and never replaces data. On a new machine, before the first
+`up` (not tried in Docker; the scripts were tried on PostgreSQL directly):
+
+```bash
+docker/prod.sh build
+docker/prod.sh restore /safe/place/<name>.dump   # starts only the database
+docker/prod.sh counts                            # rows in every table, to compare
+docker/prod.sh up
+```
+
+On a machine that already has data, move the old volume aside first; the script refuses otherwise.
+
+## Update (not tried)
+
+```bash
+docker/prod.sh backup /safe/place
+git pull
+docker/prod.sh build
+docker/prod.sh up
+```
+
+The site is away for a short time while the containers are replaced.
+
+## Roll back (not tried)
+
+The images of earlier commits stay on the machine until you remove them.
+
+```bash
+docker image ls marketing-campaign-web            # versions that are still here
+APP_VERSION=<12 characters of the commit> docker/prod.sh up
+```
+
+**Never go back to a version before migration `017_tenant_isolation` (commit `1a95dc6`) when the database holds
+real data.** That code does not check which organization a record belongs to, and no health check shows it.
+`git merge-base --is-ancestor 1a95dc6 <commit> && echo allowed` tells whether a version may run.
+
+Migrations are not undone: the old program then runs on the newer tables. If it cannot, restore the
+backup from before the update into an empty database. What was entered since then is lost.
+
+## End-to-end tests
+
+```bash
+e2e/run.sh             # without Docker; its first lines say what it needs
+e2e/run.sh --compose   # the production compose file under the project name campaign-e2e (not tried here)
+```
+
+It starts everything with random secrets, runs the tests at 1280 and 375 px, proves a backup round
+trip and stops everything. A console error, a 5xx answer or a page wider than the screen fails a test.
+Results: `e2e/screenshots/`, `e2e/playwright-report/` and `e2e/test-results/`, all git-ignored.
+
+## The other compose files
+
+`docker/docker-compose.dev.yml` is only a database for development. `docker/docker-compose.yml` is the
+older full stack with sample data and does not match the current migrations; do not use it for real data.

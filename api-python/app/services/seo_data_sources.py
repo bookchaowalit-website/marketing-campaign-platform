@@ -1,9 +1,10 @@
 """
-SEO Data Sources - Real integrations for Google Search Console, Ahrefs, SEMrush
+SEO Data Sources - Google Search Console; adapters for Ahrefs and SEMrush that are not offered yet
 """
 import os
 import logging
 from typing import Dict, Any, List, Optional
+from urllib.parse import urlsplit
 from datetime import datetime, timedelta
 from abc import ABC, abstractmethod
 import httpx
@@ -14,6 +15,19 @@ logger = logging.getLogger(__name__)
 class SEODatasourceError(Exception):
     """Custom exception for SEO data source errors"""
     pass
+
+
+class OtherSiteError(Exception):
+    """The asked domain is not the site that this source was set up for"""
+
+
+def _number(row: Dict[str, Any], name: str) -> Optional[float]:
+    """A number from a CSV row; None when the source left it out, because unknown is not zero."""
+    value = row.get(name)
+    if value in (None, ""):
+        return None
+    number = float(value)
+    return int(number) if number.is_integer() else number
 
 
 class SEODataSource(ABC):
@@ -65,8 +79,17 @@ class GoogleSearchConsoleDataSource(SEODataSource):
                 raise SEODatasourceError(f"Failed to initialize GSC: {e}")
         return self._service
     
+    def _property(self, domain: str) -> str:
+        """The one property of GSC_SITE_URL. The key may read more sites, and those are nobody's business here."""
+        site = (self.site_url or "").strip()
+        own = site.removeprefix("sc-domain:") if site.startswith("sc-domain:") else urlsplit(site).hostname or ""
+        if not own or domain.lower().removeprefix("www.") != own.lower().removeprefix("www."):
+            raise OtherSiteError(domain)
+        return site
+
     async def get_domain_metrics(self, domain: str) -> Dict[str, Any]:
         """Get domain metrics from GSC"""
+        site = self._property(domain)
         try:
             service = self._get_service()
             end_date = datetime.now()
@@ -80,7 +103,7 @@ class GoogleSearchConsoleDataSource(SEODataSource):
             }
             
             response = service.searchanalytics().query(
-                siteUrl=f"sc-domain:{domain}",
+                siteUrl=site,
                 body=request
             ).execute()
             
@@ -100,11 +123,12 @@ class GoogleSearchConsoleDataSource(SEODataSource):
                 "period_days": 30,
             }
         except Exception as e:
-            logger.error(f"GSC get_domain_metrics failed: {e}")
-            return {"domain": domain, "source": "google_search_console", "error": str(e)}
+            logger.error("GSC get_domain_metrics failed: %s", type(e).__name__)
+            raise SEODatasourceError("GSC did not answer") from None
     
     async def get_keywords(self, domain: str, limit: int = 50) -> List[Dict[str, Any]]:
         """Get top keywords from GSC"""
+        site = self._property(domain)
         try:
             service = self._get_service()
             end_date = datetime.now()
@@ -119,23 +143,23 @@ class GoogleSearchConsoleDataSource(SEODataSource):
             }
             
             response = service.searchanalytics().query(
-                siteUrl=f"sc-domain:{domain}",
+                siteUrl=site,
                 body=request
             ).execute()
             
             return [
                 {
                     "keyword": row["keys"][0],
-                    "clicks": row.get("clicks", 0),
-                    "impressions": row.get("impressions", 0),
-                    "ctr": round(row.get("ctr", 0) * 100, 2),
-                    "position": round(row.get("position", 0), 1),
+                    "clicks": row.get("clicks"),
+                    "impressions": row.get("impressions"),
+                    "ctr": round(row.get("ctr") * 100, 2),
+                    "position": round(row.get("position"), 1),
                 }
                 for row in response.get("rows", [])
             ]
         except Exception as e:
-            logger.error(f"GSC get_keywords failed: {e}")
-            return []
+            logger.error("GSC get_keywords failed: %s", type(e).__name__)
+            raise SEODatasourceError("GSC did not answer") from None
     
     async def get_backlinks(self, domain: str, limit: int = 50) -> List[Dict[str, Any]]:
         """GSC doesn't provide backlink data - return empty"""
@@ -144,6 +168,7 @@ class GoogleSearchConsoleDataSource(SEODataSource):
     
     async def get_ranking_positions(self, domain: str) -> List[Dict[str, Any]]:
         """Get average positions for pages"""
+        site = self._property(domain)
         try:
             service = self._get_service()
             end_date = datetime.now()
@@ -157,22 +182,22 @@ class GoogleSearchConsoleDataSource(SEODataSource):
             }
             
             response = service.searchanalytics().query(
-                siteUrl=f"sc-domain:{domain}",
+                siteUrl=site,
                 body=request
             ).execute()
             
             return [
                 {
                     "url": row["keys"][0],
-                    "clicks": row.get("clicks", 0),
-                    "impressions": row.get("impressions", 0),
-                    "avg_position": round(row.get("position", 0), 1),
+                    "clicks": row.get("clicks"),
+                    "impressions": row.get("impressions"),
+                    "avg_position": round(row.get("position"), 1),
                 }
                 for row in response.get("rows", [])
             ]
         except Exception as e:
-            logger.error(f"GSC get_ranking_positions failed: {e}")
-            return []
+            logger.error("GSC get_ranking_positions failed: %s", type(e).__name__)
+            raise SEODatasourceError("GSC did not answer") from None
 
 
 class AhrefsDataSource(SEODataSource):
@@ -215,17 +240,17 @@ class AhrefsDataSource(SEODataSource):
             return {
                 "domain": domain,
                 "source": "ahrefs",
-                "domain_rating": result.get("domain_rating", 0),
-                "url_rating": result.get("url_rating", 0),
-                "backlinks": result.get("backlinks", 0),
-                "referring_domains": result.get("referring_domains", 0),
-                "organic_keywords": result.get("organic_keywords", 0),
-                "organic_traffic": result.get("organic_traffic", 0),
-                "traffic_value": result.get("traffic_value", 0),
+                "domain_rating": result.get("domain_rating"),
+                "url_rating": result.get("url_rating"),
+                "backlinks": result.get("backlinks"),
+                "referring_domains": result.get("referring_domains"),
+                "organic_keywords": result.get("organic_keywords"),
+                "organic_traffic": result.get("organic_traffic"),
+                "traffic_value": result.get("traffic_value"),
             }
         except Exception as e:
-            logger.error(f"Ahrefs get_domain_metrics failed: {e}")
-            return {"domain": domain, "source": "ahrefs", "error": str(e)}
+            logger.error("Ahrefs get_domain_metrics failed: %s", type(e).__name__)
+            raise SEODatasourceError("Ahrefs did not answer") from None
     
     async def get_keywords(self, domain: str, limit: int = 50) -> List[Dict[str, Any]]:
         """Get top organic keywords from Ahrefs"""
@@ -243,18 +268,18 @@ class AhrefsDataSource(SEODataSource):
             return [
                 {
                     "keyword": row.get("keyword", ""),
-                    "position": row.get("position", 0),
-                    "volume": row.get("volume", 0),
-                    "traffic": row.get("traffic", 0),
-                    "difficulty": row.get("keyword_difficulty", 0),
-                    "cpc": row.get("cpc", 0),
+                    "position": row.get("position"),
+                    "volume": row.get("volume"),
+                    "traffic": row.get("traffic"),
+                    "difficulty": row.get("keyword_difficulty"),
+                    "cpc": row.get("cpc"),
                     "url": row.get("url", ""),
                 }
                 for row in data.get("results", [])
             ]
         except Exception as e:
-            logger.error(f"Ahrefs get_keywords failed: {e}")
-            return []
+            logger.error("Ahrefs get_keywords failed: %s", type(e).__name__)
+            raise SEODatasourceError("Ahrefs did not answer") from None
     
     async def get_backlinks(self, domain: str, limit: int = 50) -> List[Dict[str, Any]]:
         """Get backlinks from Ahrefs"""
@@ -274,15 +299,15 @@ class AhrefsDataSource(SEODataSource):
                     "source_url": row.get("url_from", ""),
                     "target_url": row.get("url_to", ""),
                     "anchor_text": row.get("anchor_text", ""),
-                    "domain_rating": row.get("domain_rating", 0),
+                    "domain_rating": row.get("domain_rating"),
                     "follow": row.get("link_type") == "follow",
                     "first_seen": row.get("first_seen", ""),
                 }
                 for row in data.get("results", [])
             ]
         except Exception as e:
-            logger.error(f"Ahrefs get_backlinks failed: {e}")
-            return []
+            logger.error("Ahrefs get_backlinks failed: %s", type(e).__name__)
+            raise SEODatasourceError("Ahrefs did not answer") from None
     
     async def get_ranking_positions(self, domain: str) -> List[Dict[str, Any]]:
         """Get top ranking URLs"""
@@ -300,15 +325,15 @@ class AhrefsDataSource(SEODataSource):
             return [
                 {
                     "url": row.get("url", ""),
-                    "traffic": row.get("traffic", 0),
-                    "keywords": row.get("keywords", 0),
-                    "domain_rating": row.get("domain_rating", 0),
+                    "traffic": row.get("traffic"),
+                    "keywords": row.get("keywords"),
+                    "domain_rating": row.get("domain_rating"),
                 }
                 for row in data.get("results", [])
             ]
         except Exception as e:
-            logger.error(f"Ahrefs get_ranking_positions failed: {e}")
-            return []
+            logger.error("Ahrefs get_ranking_positions failed: %s", type(e).__name__)
+            raise SEODatasourceError("Ahrefs did not answer") from None
 
 
 class SEMrushDataSource(SEODataSource):
@@ -361,15 +386,15 @@ class SEMrushDataSource(SEODataSource):
             return {
                 "domain": domain,
                 "source": "semrush",
-                "organic_keywords": int(row.get("OrganicKeywords", 0)),
-                "organic_traffic": int(row.get("OrganicTraffic", 0)),
-                "traffic_value": float(row.get("OrganicTrafficPrice", 0)),
-                "domain_authority": int(row.get("DomainAuthority", 0)),
-                "backlinks": int(row.get("Backlinks", 0)),
+                "organic_keywords": _number(row, "OrganicKeywords"),
+                "organic_traffic": _number(row, "OrganicTraffic"),
+                "traffic_value": _number(row, "OrganicTrafficPrice"),
+                "domain_authority": _number(row, "DomainAuthority"),
+                "backlinks": _number(row, "Backlinks"),
             }
         except Exception as e:
-            logger.error(f"SEMrush get_domain_metrics failed: {e}")
-            return {"domain": domain, "source": "semrush", "error": str(e)}
+            logger.error("SEMrush get_domain_metrics failed: %s", type(e).__name__)
+            raise SEODatasourceError("SEMrush did not answer") from None
     
     async def get_keywords(self, domain: str, limit: int = 50) -> List[Dict[str, Any]]:
         """Get organic keywords from SEMrush"""
@@ -388,18 +413,18 @@ class SEMrushDataSource(SEODataSource):
             return [
                 {
                     "keyword": row.get("Phrase", ""),
-                    "position": int(row.get("Position", 0)),
-                    "volume": int(row.get("SearchVolume", 0)),
-                    "cpc": float(row.get("Cpc", 0)),
+                    "position": _number(row, "Position"),
+                    "volume": _number(row, "SearchVolume"),
+                    "cpc": _number(row, "Cpc"),
                     "competition": row.get("Competition", ""),
-                    "traffic": int(row.get("Traffic", 0)),
-                    "difficulty": int(row.get("Difficulty", 0)),
+                    "traffic": _number(row, "Traffic"),
+                    "difficulty": _number(row, "Difficulty"),
                 }
                 for row in data.get("data", [])
             ]
         except Exception as e:
-            logger.error(f"SEMrush get_keywords failed: {e}")
-            return []
+            logger.error("SEMrush get_keywords failed: %s", type(e).__name__)
+            raise SEODatasourceError("SEMrush did not answer") from None
     
     async def get_backlinks(self, domain: str, limit: int = 50) -> List[Dict[str, Any]]:
         """Get backlinks from SEMrush"""
@@ -422,13 +447,13 @@ class SEMrushDataSource(SEODataSource):
                     "anchor_text": row.get("Anchor", ""),
                     "follow": "follow" in row.get("LinkType", "").lower(),
                     "first_seen": row.get("FirstSeen", ""),
-                    "domain_authority": int(row.get("DomainAuthority", 0)),
+                    "domain_authority": _number(row, "DomainAuthority"),
                 }
                 for row in data.get("data", [])
             ]
         except Exception as e:
-            logger.error(f"SEMrush get_backlinks failed: {e}")
-            return []
+            logger.error("SEMrush get_backlinks failed: %s", type(e).__name__)
+            raise SEODatasourceError("SEMrush did not answer") from None
     
     async def get_ranking_positions(self, domain: str) -> List[Dict[str, Any]]:
         """Get top pages from SEMrush"""
@@ -447,15 +472,15 @@ class SEMrushDataSource(SEODataSource):
             return [
                 {
                     "url": row.get("Url", ""),
-                    "keywords": int(row.get("OrganicKeywords", 0)),
-                    "traffic": int(row.get("OrganicTraffic", 0)),
-                    "traffic_value": float(row.get("TrafficCost", 0)),
+                    "keywords": _number(row, "OrganicKeywords"),
+                    "traffic": _number(row, "OrganicTraffic"),
+                    "traffic_value": _number(row, "TrafficCost"),
                 }
                 for row in data.get("data", [])
             ]
         except Exception as e:
-            logger.error(f"SEMrush get_ranking_positions failed: {e}")
-            return []
+            logger.error("SEMrush get_ranking_positions failed: %s", type(e).__name__)
+            raise SEODatasourceError("SEMrush did not answer") from None
 
 
 class SEODataService:
@@ -470,80 +495,18 @@ class SEODataService:
     def _initialize_sources(self):
         """Initialize configured SEO data sources"""
         # Google Search Console
-        if os.getenv("GSC_CREDENTIALS_PATH"):
+        if os.getenv("GSC_CREDENTIALS_PATH") and os.getenv("GSC_SITE_URL"):
             try:
                 self.sources["google_search_console"] = GoogleSearchConsoleDataSource()
                 logger.info("Google Search Console source initialized")
             except Exception as e:
-                logger.warning(f"Failed to initialize GSC: {e}")
+                logger.warning("Failed to initialize GSC: %s", type(e).__name__)
         
-        # Ahrefs
-        if os.getenv("AHREFS_API_TOKEN"):
-            try:
-                self.sources["ahrefs"] = AhrefsDataSource()
-                logger.info("Ahrefs source initialized")
-            except Exception as e:
-                logger.warning(f"Failed to initialize Ahrefs: {e}")
-        
-        # SEMrush
-        if os.getenv("SEMRUSH_API_KEY"):
-            try:
-                self.sources["semrush"] = SEMrushDataSource()
-                logger.info("SEMrush source initialized")
-            except Exception as e:
-                logger.warning(f"Failed to initialize SEMrush: {e}")
-        
+        # Ahrefs and SEMrush are not offered: the adapter for Ahrefs calls the retired API v2
+        # and the one for SEMrush sends wrong parameters. Neither was tried with a real key.
+
         if not self.sources:
             logger.warning("No SEO data sources configured")
-    
-    async def get_domain_metrics(self, domain: str, source: Optional[str] = None) -> Dict[str, Any]:
-        """Get domain metrics from specified source or all sources"""
-        if source:
-            if source not in self.sources:
-                return {"error": f"Source '{source}' not available"}
-            return await self.sources[source].get_domain_metrics(domain)
-        
-        # Aggregate from all sources
-        results = {}
-        for name, src in self.sources.items():
-            results[name] = await src.get_domain_metrics(domain)
-        return results
-    
-    async def get_keywords(self, domain: str, source: Optional[str] = None, limit: int = 50) -> Dict[str, List[Dict[str, Any]]]:
-        """Get keywords from specified source or all sources"""
-        if source:
-            if source not in self.sources:
-                return {"error": f"Source '{source}' not available"}
-            return {source: await self.sources[source].get_keywords(domain, limit)}
-        
-        results = {}
-        for name, src in self.sources.items():
-            results[name] = await src.get_keywords(domain, limit)
-        return results
-    
-    async def get_backlinks(self, domain: str, source: Optional[str] = None, limit: int = 50) -> Dict[str, List[Dict[str, Any]]]:
-        """Get backlinks from specified source or all sources"""
-        if source:
-            if source not in self.sources:
-                return {"error": f"Source '{source}' not available"}
-            return {source: await self.sources[source].get_backlinks(domain, limit)}
-        
-        results = {}
-        for name, src in self.sources.items():
-            results[name] = await src.get_backlinks(domain, limit)
-        return results
-    
-    async def get_ranking_positions(self, domain: str, source: Optional[str] = None) -> Dict[str, List[Dict[str, Any]]]:
-        """Get ranking positions from specified source or all sources"""
-        if source:
-            if source not in self.sources:
-                return {"error": f"Source '{source}' not available"}
-            return {source: await self.sources[source].get_ranking_positions(domain)}
-        
-        results = {}
-        for name, src in self.sources.items():
-            results[name] = await src.get_ranking_positions(domain)
-        return results
     
     def get_available_sources(self) -> List[str]:
         """List configured sources"""

@@ -107,11 +107,19 @@ func (r *unifiedCampaignRepository) List(orgID, channel, status string, limit, o
 	return campaigns, total, nil
 }
 
+// unifiedEdited is true when an update changes what was approved.
+const unifiedEdited = `(approval_status = 'approved' AND (COALESCE(description, ''), COALESCE(budget, 0), COALESCE(target_audience, ''), COALESCE(tracking_url, ''), COALESCE(creative_brief, ''))
+	IS DISTINCT FROM (COALESCE($2::text, ''), COALESCE($3::numeric(15,2), 0), COALESCE($5::text, ''), COALESCE($9::varchar, ''), COALESCE($10::text, '')))`
+
 func (r *unifiedCampaignRepository) Update(c *domain.UnifiedCampaign) error {
 	query := `
 		UPDATE unified_campaignes SET name=$1, description=$2, budget=$3, spent=$4,
 			target_audience=$5, status=$6, start_date=$7, end_date=$8, tracking_url=$9,
-			creative_brief=$10, updated_at=$11 WHERE id=$12 AND organization_id=$13
+			creative_brief=$10, updated_at=$11,
+			approval_status = CASE WHEN `+unifiedEdited+` THEN 'pending' ELSE approval_status END,
+			approved_by = CASE WHEN `+unifiedEdited+` THEN NULL ELSE approved_by END,
+			approved_at = CASE WHEN `+unifiedEdited+` THEN NULL ELSE approved_at END
+		WHERE id=$12 AND organization_id=$13
 	`
 	c.UpdatedAt = time.Now()
 	result, err := r.db.Exec(query, c.Name, c.Description, c.Budget, c.Spent,

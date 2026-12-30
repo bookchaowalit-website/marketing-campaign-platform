@@ -81,32 +81,15 @@ func (s *BudgetService) DeleteAllocation(ctx context.Context, organizationID, id
 	return s.allocRepo.Delete(ctx, organizationID, id)
 }
 
-// RecordTransaction records a spend transaction and updates allocation spent amount
+// RecordTransaction records a spend. The allocation must belong to the
+// organization before anything is written.
 func (s *BudgetService) RecordTransaction(ctx context.Context, txn *domain.BudgetTransaction) error {
-	// The allocation must belong to the organization before anything is written
-	var alloc *domain.BudgetAllocation
 	if txn.AllocationID != nil {
-		var err error
-		alloc, err = s.allocRepo.GetByID(ctx, txn.OrganizationID, *txn.AllocationID)
-		if err != nil {
+		if _, err := s.allocRepo.GetByID(ctx, txn.OrganizationID, *txn.AllocationID); err != nil {
 			return fmt.Errorf("failed to get allocation: %w", err)
 		}
 	}
-
-	// Create the transaction
-	if err := s.txnRepo.Create(ctx, txn); err != nil {
-		return err
-	}
-
-	// If the transaction is linked to an allocation, update the allocation's spent_amount
-	if alloc != nil {
-		alloc.SpentAmount += txn.Amount
-		if err := s.allocRepo.Update(ctx, txn.OrganizationID, alloc); err != nil {
-			return fmt.Errorf("failed to update allocation spent amount: %w", err)
-		}
-	}
-
-	return nil
+	return s.txnRepo.Create(ctx, txn)
 }
 
 // CheckAlerts checks all alerts for a period and triggers those whose threshold is exceeded

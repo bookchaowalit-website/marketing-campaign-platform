@@ -89,7 +89,7 @@ func (r *userRepository) GetOrganizationID(ctx context.Context, userID string) (
 // GetByID retrieves a user by ID
 func (r *userRepository) GetByID(id string) (*domain.User, error) {
 	query := `
-		SELECT id, email, password_hash, full_name, role, is_active, email_verified, created_at, updated_at
+		SELECT id, email, password_hash, COALESCE(full_name, ''), role, is_active, email_verified, created_at, updated_at, token_version
 		FROM users WHERE id = $1
 	`
 	user := &domain.User{}
@@ -103,6 +103,7 @@ func (r *userRepository) GetByID(id string) (*domain.User, error) {
 		&user.EmailVerified,
 		&user.CreatedAt,
 		&user.UpdatedAt,
+		&user.TokenVersion,
 	)
 	if err != nil {
 		return nil, err
@@ -113,7 +114,7 @@ func (r *userRepository) GetByID(id string) (*domain.User, error) {
 // GetByEmail retrieves a user by email
 func (r *userRepository) GetByEmail(email string) (*domain.User, error) {
 	query := `
-		SELECT id, email, password_hash, full_name, role, is_active, email_verified, created_at, updated_at
+		SELECT id, email, password_hash, COALESCE(full_name, ''), role, is_active, email_verified, created_at, updated_at, token_version
 		FROM users WHERE email = $1
 	`
 	user := &domain.User{}
@@ -127,6 +128,7 @@ func (r *userRepository) GetByEmail(email string) (*domain.User, error) {
 		&user.EmailVerified,
 		&user.CreatedAt,
 		&user.UpdatedAt,
+		&user.TokenVersion,
 	)
 	if err != nil {
 		return nil, err
@@ -134,22 +136,10 @@ func (r *userRepository) GetByEmail(email string) (*domain.User, error) {
 	return user, nil
 }
 
-// Update updates a user
-func (r *userRepository) Update(user *domain.User) error {
-	query := `
-		UPDATE users
-		SET email = $1, full_name = $2, role = $3, is_active = $4, updated_at = $5
-		WHERE id = $6
-	`
-	user.UpdatedAt = time.Now()
-	_, err := r.db.Exec(query,
-		user.Email,
-		user.FullName,
-		user.Role,
-		user.IsActive,
-		user.UpdatedAt,
-		user.ID,
-	)
+// UpdateName changes a user's name. Role and active state are left as they are
+// now, not as an earlier read found them.
+func (r *userRepository) UpdateName(id, fullName string) error {
+	_, err := r.db.Exec(`UPDATE users SET full_name = $1, updated_at = NOW() WHERE id = $2`, fullName, id)
 	return err
 }
 
@@ -167,9 +157,19 @@ func (r *userRepository) MarkEmailVerified(id string) error {
 	return err
 }
 
-// ResetPassword updates a user's password
-func (r *userRepository) ResetPassword(id, passwordHash string) error {
-	query := `UPDATE users SET password_hash = $1 WHERE id = $2`
-	_, err := r.db.Exec(query, passwordHash, id)
-	return err
+// ResetPassword sets a new password and, in the same step, ends every session
+// from before it: access tokens by their version, refresh tokens by revoking.
+func (r *userRepository) ResetPassword(userID, hashedPassword string) error {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE users SET password_hash = $1, token_version = token_version + 1 WHERE id = $2`, hashedPassword, userID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(revokeAllSessions, userID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

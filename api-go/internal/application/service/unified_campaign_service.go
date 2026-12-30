@@ -7,11 +7,24 @@ import (
 )
 
 type UnifiedCampaignService struct {
-	repo domain.UnifiedCampaignRepository
+	repo      domain.UnifiedCampaignRepository
+	approvals *CampaignApprovalService
 }
 
-func NewUnifiedCampaignService(repo domain.UnifiedCampaignRepository) *UnifiedCampaignService {
-	return &UnifiedCampaignService{repo: repo}
+func NewUnifiedCampaignService(repo domain.UnifiedCampaignRepository, approvals *CampaignApprovalService) *UnifiedCampaignService {
+	return &UnifiedCampaignService{repo: repo, approvals: approvals}
+}
+
+// requireApprover refuses everybody but an owner or admin of the organization.
+func (s *UnifiedCampaignService) requireApprover(ctx context.Context, organizationID, userID string) error {
+	may, err := s.approvals.MayApprove(ctx, organizationID, userID)
+	if err != nil {
+		return err
+	}
+	if !may {
+		return domain.ErrMayNotApprove
+	}
+	return nil
 }
 
 func (s *UnifiedCampaignService) CreateCampaign(ctx context.Context, c *domain.UnifiedCampaign) error {
@@ -45,9 +58,15 @@ func (s *UnifiedCampaignService) SubmitForApproval(ctx context.Context, organiza
 }
 
 func (s *UnifiedCampaignService) ApproveCampaign(ctx context.Context, organizationID, id, approverID string) error {
+	if err := s.requireApprover(ctx, organizationID, approverID); err != nil {
+		return err
+	}
 	return s.repo.Approve(organizationID, id, approverID)
 }
 
-func (s *UnifiedCampaignService) RejectCampaign(ctx context.Context, organizationID, id, reason string) error {
+func (s *UnifiedCampaignService) RejectCampaign(ctx context.Context, organizationID, id, approverID, reason string) error {
+	if err := s.requireApprover(ctx, organizationID, approverID); err != nil {
+		return err
+	}
 	return s.repo.Reject(organizationID, id, reason)
 }

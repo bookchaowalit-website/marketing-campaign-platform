@@ -14,6 +14,7 @@ type EmailList struct {
 	Description        string    `json:"description"`
 	Status             string    `json:"status"`
 	SubscriberCount    int       `json:"subscriber_count"`
+	MailableCount      int       `json:"mailable_count"` // active and with recorded consent
 	BounceCount        int       `json:"bounce_count"`
 	UnsubscribeCount   int       `json:"unsubscribe_count"`
 	DoubleOptin        bool      `json:"double_optin"`
@@ -42,8 +43,23 @@ type EmailSubscriber struct {
 	UnsubscribedAt *time.Time `json:"unsubscribed_at"`
 	BouncedAt     *time.Time `json:"bounced_at"`
 	BounceReason  string     `json:"bounce_reason"`
+	// Consent to marketing mail: unknown, granted or withdrawn. Only a person
+	// with "granted" gets campaign mail.
+	ConsentState          string     `json:"consent_state"`
+	ConsentSource         string     `json:"consent_source"`
+	ConsentWordingVersion string     `json:"consent_wording_version"`
+	ConsentAt             *time.Time `json:"consent_at"`
+	ConsentWithdrawnAt    *time.Time `json:"consent_withdrawn_at"`
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
+}
+
+// EmailConsent is the evidence that a person agreed to get marketing mail.
+type EmailConsent struct {
+	Source         string    // where they agreed, for example "signup form"
+	WordingVersion string    // which text they agreed to
+	ObtainedAt     time.Time // when they agreed, not when it was typed in
+	RecordedBy     string    // the user who recorded it
 }
 
 // EmailTemplate represents an email template
@@ -102,6 +118,10 @@ type EmailCampaign struct {
 	UTMSource        string     `json:"utm_source"`
 	UTMMedium        string     `json:"utm_medium"`
 	UTMCampaign      string     `json:"utm_campaign"`
+	UTMContent       string     `json:"utm_content"`
+	PlannedBudget    float64    `json:"planned_budget"`
+	ListIDs          []string   `json:"list_ids,omitempty"`
+	CampaignApproval
 	CreatedAt        time.Time  `json:"created_at"`
 	UpdatedAt        time.Time  `json:"updated_at"`
 }

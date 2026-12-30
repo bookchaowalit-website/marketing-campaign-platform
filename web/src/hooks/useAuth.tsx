@@ -1,8 +1,10 @@
 'use client'
 
+import { useQueryClient } from '@tanstack/react-query'
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { authApi } from '@/lib/api-client'
+import { expiresSoon, sessionRefused } from '@/lib/session'
 import type { User } from '@bookmarketing/shared-types'
 
 interface AuthContextType {
@@ -13,6 +15,8 @@ interface AuthContextType {
   register: (email: string, password: string, fullName: string) => Promise<void>
   logout: () => Promise<void>
   refreshAuth: () => Promise<void>
+  updateProfile: (fullName: string) => Promise<void>
+  changePassword: (current: string, next: string) => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
@@ -22,8 +26,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const router = useRouter()
+  const queryClient = useQueryClient()
 
   const clearAuth = () => {
+    // What was loaded belongs to this account. The next one must not see it.
+    queryClient.clear()
     localStorage.removeItem('token')
     localStorage.removeItem('refresh_token')
     localStorage.removeItem('user')
@@ -38,7 +45,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       localStorage.setItem('refresh_token', response.refresh_token)
       setToken(response.token)
     } catch (error) {
-      clearAuth()
+      if (sessionRefused(error)) clearAuth()
       throw error
     }
   }
@@ -55,12 +62,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setToken(storedToken)
       setUser(JSON.parse(storedUser))
 
-      // Try to refresh token if it's close to expiring
-      if (storedRefreshToken) {
-        refreshAuthToken(storedRefreshToken).catch(() => {
-          // Refresh failed, clear auth
-          clearAuth()
-        })
+      // Refresh a session that is close to its end before any page uses it.
+      if (storedRefreshToken && expiresSoon(storedToken)) {
+        refreshAuthToken(storedRefreshToken).catch(() => {}).finally(() => setIsLoading(false))
+        return
       }
     }
     setIsLoading(false)
@@ -68,6 +73,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = async (email: string, password: string) => {
     const data = await authApi.login(email, password)
+    queryClient.clear()
     localStorage.setItem('token', data.token)
     localStorage.setItem('refresh_token', data.refresh_token)
     localStorage.setItem('user', JSON.stringify(data.user))
@@ -78,6 +84,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const register = async (email: string, password: string, fullName: string) => {
     const data = await authApi.register(email, password, fullName)
+    queryClient.clear()
     localStorage.setItem('token', data.token)
     localStorage.setItem('refresh_token', data.refresh_token)
     localStorage.setItem('user', JSON.stringify(data.user))
@@ -103,6 +110,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  const updateProfile = async (fullName: string) => {
+    const saved = await authApi.updateMe(fullName)
+    localStorage.setItem('user', JSON.stringify(saved))
+    setUser(saved)
+  }
+
+  // Every session ends with the old password; the answer holds a new one for this browser.
+  const changePassword = async (current: string, next: string) => {
+    const data = await authApi.changePassword(current, next)
+    localStorage.setItem('token', data.token)
+    localStorage.setItem('refresh_token', data.refresh_token)
+    setToken(data.token)
+  }
+
   const refreshAuth = async () => {
     const refreshToken = localStorage.getItem('refresh_token')
     if (!refreshToken) {
@@ -113,13 +134,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await refreshAuthToken(refreshToken)
     } catch (error) {
-      clearAuth()
-      router.push('/login')
+      if (sessionRefused(error)) router.push('/login')
     }
   }
 
   return (
-    <AuthContext.Provider value={{ user, token, isLoading, login, register, logout, refreshAuth }}>
+    <AuthContext.Provider value={{ user, token, isLoading, login, register, logout, refreshAuth, updateProfile, changePassword }}>
       {children}
     </AuthContext.Provider>
   )

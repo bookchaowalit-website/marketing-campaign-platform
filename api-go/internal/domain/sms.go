@@ -57,6 +57,8 @@ type SMSCampaign struct {
 	FailedCount    int        `json:"failed_count"`
 	OptOutCount    int        `json:"opt_out_count"`
 	Cost           float64    `json:"cost"`
+	PlannedBudget  float64    `json:"planned_budget"`
+	CampaignApproval
 	CreatedAt      time.Time  `json:"created_at"`
 	UpdatedAt      time.Time  `json:"updated_at"`
 }
@@ -111,6 +113,10 @@ type SMSCampaignRepository interface {
 	Delete(orgID, id string) error
 	UpdateStatus(orgID, id, status string) error
 	UpdateSendStats(orgID, id string, sentCount, deliveredCount, failedCount int, cost float64) error
+	// UpdateContent changes a campaign that has not gone out.
+	UpdateContent(c *SMSCampaign) error
+	// StartSending takes an approved campaign for sending, once.
+	StartSending(orgID, id string) (*SMSCampaign, error)
 }
 
 type SMSLogRepository interface {

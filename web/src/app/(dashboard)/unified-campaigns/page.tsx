@@ -15,38 +15,22 @@ import SendIcon from '@mui/icons-material/Send'
 import CheckIcon from '@mui/icons-material/Check'
 import CloseIcon from '@mui/icons-material/Close'
 import CampaignIcon from '@mui/icons-material/Campaign'
-import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline'
 import { unifiedCampaignApi } from '@/lib/api-client'
 import { useToast } from '@/hooks/useToast'
+import { serverMessage } from '@/lib/campaign-rules'
 import { ConfirmDialog, useConfirmDialog } from '@/components/ConfirmDialog'
 import { EmptyState } from '@/components/EmptyState'
 import { formatCurrency } from '@/lib/utils'
+import { LoadError } from '@/components/LoadError'
+import { CHANNELS, channelLabel } from '@/lib/channels'
 
-const CHANNELS = [
-  'Google Ads', 'Facebook', 'Instagram', 'TikTok', 'Twitter/X', 'LinkedIn', 'YouTube',
-  'Pinterest', 'Snapchat', 'Reddit', 'Google Display', 'Programmatic', 'Native Ads',
-  'Email', 'SMS', 'Push Notifications', 'WhatsApp', 'Telegram',
-  'SEO', 'Content Marketing', 'Blog', 'Podcast', 'Webinar',
-  'TV', 'Radio', 'Print', 'OOH (Billboard)', 'Transit Ads', 'Newspaper', 'Magazine',
-  'Events', 'Trade Shows', 'Sponsorships', 'PR', 'Influencer', 'Affiliate',
-  'Partnerships', 'Referral', 'Direct Mail', 'Catalog', 'Telemarketing',
-]
-
-const CHANNEL_CATEGORIES = ['all', 'online', 'offline', 'hybrid']
-
-const ONLINE_CHANNELS = new Set([
-  'Google Ads', 'Facebook', 'Instagram', 'TikTok', 'Twitter/X', 'LinkedIn', 'YouTube',
-  'Pinterest', 'Snapchat', 'Reddit', 'Google Display', 'Programmatic', 'Native Ads',
-  'Email', 'SMS', 'Push Notifications', 'WhatsApp', 'Telegram',
-  'SEO', 'Content Marketing', 'Blog', 'Podcast', 'Webinar',
-])
-
-const OFFLINE_CHANNELS = new Set([
-  'TV', 'Radio', 'Print', 'OOH (Billboard)', 'Transit Ads', 'Newspaper', 'Magazine',
-  'Events', 'Trade Shows', 'Sponsorships', 'PR', 'Direct Mail', 'Catalog', 'Telemarketing',
-])
-
-const defaultCampaigns: any[] = []
+const emptyForm = () => ({
+  name: '',
+  channel: 'google_ads',
+  category: 'online',
+  budget: 0,
+  description: '',
+})
 
 export default function UnifiedCampaignsPage() {
   const queryClient = useQueryClient()
@@ -55,57 +39,43 @@ export default function UnifiedCampaignsPage() {
 
   const [openDialog, setOpenDialog] = useState(false)
   const [editingCampaign, setEditingCampaign] = useState<any>(null)
-  const [formData, setFormData] = useState({
-    name: '',
-    channel: 'Google Ads',
-    category: 'online',
-    budget: 0,
-    start_date: new Date().toISOString().split('T')[0],
-    end_date: '',
-    description: '',
-  })
+  const [formData, setFormData] = useState(emptyForm())
 
   const [categoryFilter, setCategoryFilter] = useState<string>('all')
   const [statusFilter, setStatusFilter] = useState<string>('all')
 
   const { data: campaignsData, isLoading, error, refetch } = useQuery<{ campaigns: any[]; total: number }>({
-    queryKey: ['unified-campaigns', categoryFilter, statusFilter],
+    queryKey: ['unified-campaigns', statusFilter],
     queryFn: async () => {
-      const channel = categoryFilter === 'all' ? undefined : undefined
       const status = statusFilter === 'all' ? undefined : statusFilter
-      return unifiedCampaignApi.getAll(channel, status)
+      return unifiedCampaignApi.getAll(undefined, status)
     },
-    initialData: { campaigns: defaultCampaigns, total: 0 },
   })
 
-  const campaigns = campaignsData?.campaigns || defaultCampaigns
+  const campaigns = useMemo(() => campaignsData?.campaigns ?? [], [campaignsData])
 
   const filteredCampaigns = useMemo(() => {
-    return campaigns.filter((c: any) => {
-      const cat = (c.category || '').toLowerCase()
-      const matchesCategory = categoryFilter === 'all' || cat === categoryFilter
-      return matchesCategory
-    })
+    return campaigns.filter((c: any) => categoryFilter === 'all' || c.channel_category === categoryFilter)
   }, [campaigns, categoryFilter])
 
   const getChannelCategory = (channel: string): string => {
-    if (ONLINE_CHANNELS.has(channel)) return 'online'
-    if (OFFLINE_CHANNELS.has(channel)) return 'offline'
-    return 'hybrid'
+    return CHANNELS.find((ch) => ch.value === channel)?.category ?? 'hybrid'
   }
 
   const createMutation = useMutation({
     mutationFn: async (data: typeof formData) => {
       await unifiedCampaignApi.create({
-        ...data,
+        name: data.name,
+        description: data.description,
+        channel: data.channel,
+        channel_category: getChannelCategory(data.channel),
         budget: Number(data.budget),
-        category: getChannelCategory(data.channel),
       })
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['unified-campaigns'] })
       setOpenDialog(false)
-      setFormData({ name: '', channel: 'Google Ads', category: 'online', budget: 0, start_date: new Date().toISOString().split('T')[0], end_date: '', description: '' })
+      setFormData(emptyForm())
       setEditingCampaign(null)
       toast.success('Campaign created successfully')
     },
@@ -116,10 +86,13 @@ export default function UnifiedCampaignsPage() {
 
   const updateMutation = useMutation({
     mutationFn: async ({ id, data }: { id: string; data: typeof formData }) => {
+      // The server reads the channel on update too, but keeps the one the campaign was made with.
       await unifiedCampaignApi.update(id, {
-        ...data,
+        name: data.name,
+        description: data.description,
+        channel: data.channel,
+        channel_category: getChannelCategory(data.channel),
         budget: Number(data.budget),
-        category: getChannelCategory(data.channel),
       })
     },
     onSuccess: () => {
@@ -167,8 +140,8 @@ export default function UnifiedCampaignsPage() {
       queryClient.invalidateQueries({ queryKey: ['unified-campaigns'] })
       toast.success('Campaign approved')
     },
-    onError: () => {
-      toast.error('Failed to approve campaign')
+    onError: (error) => {
+      toast.error(serverMessage(error, 'Failed to approve campaign'))
     },
   })
 
@@ -180,8 +153,8 @@ export default function UnifiedCampaignsPage() {
       queryClient.invalidateQueries({ queryKey: ['unified-campaigns'] })
       toast.success('Campaign rejected')
     },
-    onError: () => {
-      toast.error('Failed to reject campaign')
+    onError: (error) => {
+      toast.error(serverMessage(error, 'Failed to reject campaign'))
     },
   })
 
@@ -207,7 +180,7 @@ export default function UnifiedCampaignsPage() {
 
   const handleOpenDialog = () => {
     setEditingCampaign(null)
-    setFormData({ name: '', channel: 'Google Ads', category: 'online', budget: 0, start_date: new Date().toISOString().split('T')[0], end_date: '', description: '' })
+    setFormData(emptyForm())
     setOpenDialog(true)
   }
 
@@ -297,12 +270,8 @@ export default function UnifiedCampaignsPage() {
           {isLoading ? (
             <Skeleton height={300} />
           ) : error ? (
-            <Box sx={{ py: 8, textAlign: 'center' }}>
-              <ErrorOutlineIcon sx={{ fontSize: 64, color: 'error.main', mb: 2 }} />
-              <Typography variant="h6" color="error" gutterBottom>Failed to load campaigns</Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-                {error instanceof Error ? error.message : 'An unexpected error occurred'}
-              </Typography>
+            <Box sx={{ py: 4 }}>
+              <LoadError what="campaigns" />
               <Button variant="contained" onClick={() => refetch()}>Retry</Button>
             </Box>
           ) : (
@@ -341,13 +310,13 @@ export default function UnifiedCampaignsPage() {
                             <Typography fontWeight="medium">{campaign.name}</Typography>
                           </TableCell>
                           <TableCell>
-                            <Chip label={campaign.channel} size="small" color="primary" variant="outlined" />
+                            <Chip label={channelLabel(campaign.channel)} size="small" color="primary" variant="outlined" />
                           </TableCell>
                           <TableCell>
                             <Chip
-                              label={campaign.category || getChannelCategory(campaign.channel)}
+                              label={campaign.channel_category}
                               size="small"
-                              color={campaign.category === 'online' ? 'success' : campaign.category === 'offline' ? 'warning' : 'info'}
+                              color={campaign.channel_category === 'online' ? 'success' : campaign.channel_category === 'offline' ? 'warning' : 'info'}
                             />
                           </TableCell>
                           <TableCell>{formatCurrency(campaign.budget || 0)}</TableCell>
@@ -357,19 +326,19 @@ export default function UnifiedCampaignsPage() {
                           </TableCell>
                           <TableCell>
                             <Chip
-                              label={campaign.approvalStatus || 'N/A'}
+                              label={campaign.approval_status || 'N/A'}
                               size="small"
-                              color={getApprovalStatusColor(campaign.approvalStatus || 'draft')}
+                              color={getApprovalStatusColor(campaign.approval_status || 'draft')}
                             />
                           </TableCell>
                           <TableCell>
                             <Box sx={{ display: 'flex', gap: 0.5 }}>
-                              {(campaign.status === 'draft' || !campaign.approvalStatus) && (
+                              {(campaign.status === 'draft' && campaign.approval_status !== 'pending') && (
                                 <IconButton size="small" onClick={() => submitMutation.mutate(campaign.id)} title="Submit for Approval" aria-label="Submit for approval">
                                   <SendIcon fontSize="small" />
                                 </IconButton>
                               )}
-                              {campaign.approvalStatus === 'pending' && (
+                              {campaign.approval_status === 'pending' && (
                                 <>
                                   <IconButton size="small" color="success" onClick={() => approveMutation.mutate(campaign.id)} title="Approve" aria-label="Approve campaign">
                                     <CheckIcon fontSize="small" />
@@ -383,11 +352,9 @@ export default function UnifiedCampaignsPage() {
                                 setEditingCampaign(campaign)
                                 setFormData({
                                   name: campaign.name || '',
-                                  channel: campaign.channel || 'Google Ads',
-                                  category: campaign.category || 'online',
+                                  channel: campaign.channel,
+                                  category: campaign.channel_category,
                                   budget: campaign.budget || 0,
-                                  start_date: campaign.start_date || new Date().toISOString().split('T')[0],
-                                  end_date: campaign.end_date || '',
                                   description: campaign.description || '',
                                 })
                                 setOpenDialog(true)
@@ -430,9 +397,10 @@ export default function UnifiedCampaignsPage() {
                 value={formData.channel}
                 label="Channel"
                 onChange={(e) => handleChannelChange(e.target.value)}
+                disabled={!!editingCampaign}
               >
                 {CHANNELS.map((ch) => (
-                  <MenuItem key={ch} value={ch}>{ch}</MenuItem>
+                  <MenuItem key={ch.value} value={ch.value}>{ch.label}</MenuItem>
                 ))}
               </Select>
             </FormControl>
@@ -451,29 +419,6 @@ export default function UnifiedCampaignsPage() {
               onChange={(e) => setFormData({ ...formData, budget: Number(e.target.value) })}
               required
             />
-            <Grid container spacing={2}>
-              <Grid item xs={6}>
-                <TextField
-                  label="Start Date"
-                  fullWidth
-                  type="date"
-                  value={formData.start_date}
-                  onChange={(e) => setFormData({ ...formData, start_date: e.target.value })}
-                  InputLabelProps={{ shrink: true }}
-                  required
-                />
-              </Grid>
-              <Grid item xs={6}>
-                <TextField
-                  label="End Date"
-                  fullWidth
-                  type="date"
-                  value={formData.end_date}
-                  onChange={(e) => setFormData({ ...formData, end_date: e.target.value })}
-                  InputLabelProps={{ shrink: true }}
-                />
-              </Grid>
-            </Grid>
             <TextField
               label="Description"
               fullWidth
@@ -489,7 +434,7 @@ export default function UnifiedCampaignsPage() {
           <Button
             variant="contained"
             onClick={handleSubmit}
-            disabled={createMutation.isPending || updateMutation.isPending}
+            disabled={createMutation.isPending || updateMutation.isPending || !formData.name.trim()}
           >
             {createMutation.isPending || updateMutation.isPending
               ? (editingCampaign ? 'Updating...' : 'Creating...')

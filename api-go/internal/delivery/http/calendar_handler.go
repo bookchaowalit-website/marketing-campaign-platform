@@ -238,8 +238,8 @@ func (h *CalendarHandler) UpdateEvent(c *gin.Context) {
 	if req.Title != "" {
 		event.Title = req.Title
 	}
-	if req.Description != "" {
-		event.Description = req.Description
+	if req.Description != nil {
+		event.Description = *req.Description
 	}
 	if req.StartTime != "" {
 		t, err := time.Parse(time.RFC3339, req.StartTime)
@@ -249,7 +249,9 @@ func (h *CalendarHandler) UpdateEvent(c *gin.Context) {
 		}
 		event.StartTime = t
 	}
-	if req.EndTime != nil {
+	if req.EndTime != nil && *req.EndTime == "" {
+		event.EndTime = nil
+	} else if req.EndTime != nil {
 		t, err := time.Parse(time.RFC3339, *req.EndTime)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid end_time format, use RFC3339"})
@@ -264,7 +266,7 @@ func (h *CalendarHandler) UpdateEvent(c *gin.Context) {
 		event.Color = req.Color
 	}
 	if req.Channel != nil {
-		event.Channel = req.Channel
+		event.Channel = nonEmpty(req.Channel)
 	}
 	if req.Status != "" {
 		event.Status = req.Status
@@ -288,7 +290,7 @@ func (h *CalendarHandler) UpdateEvent(c *gin.Context) {
 		event.Recurrence = []byte(req.Recurrence)
 	}
 	if req.CampaignID != nil {
-		event.CampaignID = req.CampaignID
+		event.CampaignID = nonEmpty(req.CampaignID)
 	}
 
 	if err := h.service.UpdateEvent(c.Request.Context(), event); err != nil {
@@ -408,4 +410,12 @@ func formatTimePtr(t *time.Time) *string {
 	}
 	s := t.Format(time.RFC3339)
 	return &s
+}
+
+// nonEmpty is nil for an empty string: the field is cleared.
+func nonEmpty(value *string) *string {
+	if value == nil || *value == "" {
+		return nil
+	}
+	return value
 }

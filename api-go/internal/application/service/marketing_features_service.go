@@ -7,7 +7,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/mail"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
 	"github.com/bookmarketing/marketing-saas/api-go/internal/infrastructure/tenant"
@@ -53,8 +56,11 @@ func (s *EmailMarketingService) CreateList(ctx context.Context, orgID, name, des
 
 // GetLists retrieves all email lists for an organization
 func (s *EmailMarketingService) GetLists(ctx context.Context, orgID string) ([]*domain.EmailList, error) {
-	query := `SELECT id, organization_id, name, description, status, subscriber_count, created_at, updated_at 
-	          FROM email_lists WHERE organization_id = $1 ORDER BY created_at DESC`
+	query := `SELECT l.id, l.organization_id, l.name, COALESCE(l.description, ''), l.status, l.subscriber_count,
+	              (SELECT COUNT(DISTINCT LOWER(BTRIM(es.email))) FROM email_list_subscribers els JOIN email_subscribers es ON es.id = els.subscriber_id
+	               WHERE els.list_id = l.id AND es.organization_id = l.organization_id AND ` + mayGetCampaignMail + `),
+	              l.created_at, l.updated_at
+	          FROM email_lists l WHERE l.organization_id = $1 ORDER BY l.created_at DESC`
 
 	rows, err := s.db.QueryContext(ctx, query, orgID)
 	if err != nil {
@@ -65,7 +71,7 @@ func (s *EmailMarketingService) GetLists(ctx context.Context, orgID string) ([]*
 	lists := make([]*domain.EmailList, 0)
 	for rows.Next() {
 		list := &domain.EmailList{}
-		err := rows.Scan(&list.ID, &list.OrganizationID, &list.Name, &list.Description, &list.Status, &list.SubscriberCount, &list.CreatedAt, &list.UpdatedAt)
+		err := rows.Scan(&list.ID, &list.OrganizationID, &list.Name, &list.Description, &list.Status, &list.SubscriberCount, &list.MailableCount, &list.CreatedAt, &list.UpdatedAt)
 		if err != nil {
 			return nil, err
 		}
@@ -75,8 +81,22 @@ func (s *EmailMarketingService) GetLists(ctx context.Context, orgID string) ([]*
 	return lists, nil
 }
 
+// ErrInvalidEmailAddress is the answer for something that is not one e-mail address.
+var ErrInvalidEmailAddress = errors.New("this is not a valid e-mail address")
+
 // AddSubscriber adds a subscriber to an organization
-func (s *EmailMarketingService) AddSubscriber(ctx context.Context, orgID, email, firstName, lastName, source string, listIDs []string) (*domain.EmailSubscriber, error) {
+func (s *EmailMarketingService) AddSubscriber(ctx context.Context, orgID, email, firstName, lastName, source string, listIDs []string, consent *domain.EmailConsent) (*domain.EmailSubscriber, error) {
+	// One person is one address, whatever the letter case of the import.
+	email = strings.ToLower(strings.TrimSpace(email))
+	if parsed, err := mail.ParseAddress(email); err != nil || parsed.Address != email || len(email) > 255 {
+		return nil, ErrInvalidEmailAddress
+	}
+	if consent != nil {
+		if err := checkConsent(consent); err != nil {
+			return nil, err
+		}
+	}
+
 	subscriber := &domain.EmailSubscriber{
 		ID:             uuid.New().String(),
 		OrganizationID: orgID,
@@ -95,13 +115,33 @@ func (s *EmailMarketingService) AddSubscriber(ctx context.Context, orgID, email,
 	}
 	defer tx.Rollback()
 
-	// Insert subscriber
+	// Known already, perhaps written with other letter case: keep that row.
+	err = tx.QueryRowContext(ctx, `
+		SELECT id, email FROM email_subscribers WHERE organization_id = $1 AND LOWER(BTRIM(email)) = $2
+		ORDER BY created_at, id LIMIT 1`, orgID, email).Scan(&subscriber.ID, &subscriber.Email)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+
+	// Insert subscriber. An import never brings back a person who unsubscribed.
 	query := `INSERT INTO email_subscribers (id, organization_id, email, first_name, last_name, source, status, created_at, updated_at)
-	          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (organization_id, email) DO UPDATE SET first_name = $4, last_name = $5, updated_at = $8 RETURNING id`
+	          VALUES ($1, $2, $3::text, $4, $5, $6,
+	              CASE WHEN EXISTS (SELECT 1 FROM email_suppressions WHERE organization_id = $2 AND email = LOWER(BTRIM($3::text))) THEN 'unsubscribed' ELSE $7 END,
+	              $8, $9) ON CONFLICT (organization_id, email) DO UPDATE SET
+	              first_name = COALESCE(NULLIF($4, ''), email_subscribers.first_name),
+	              last_name = COALESCE(NULLIF($5, ''), email_subscribers.last_name),
+	              updated_at = $9
+	          RETURNING id`
 
 	err = tx.QueryRowContext(ctx, query, subscriber.ID, subscriber.OrganizationID, subscriber.Email, subscriber.FirstName, subscriber.LastName, subscriber.Source, subscriber.Status, subscriber.CreatedAt, subscriber.UpdatedAt).Scan(&subscriber.ID)
 	if err != nil {
 		return nil, err
+	}
+	// Someone who left stays out, so consent for them in an import is ignored.
+	if consent != nil {
+		if _, err := grantConsent(ctx, tx, orgID, subscriber.ID, consent); err != nil {
+			return nil, err
+		}
 	}
 
 	// Add to lists
@@ -109,9 +149,14 @@ func (s *EmailMarketingService) AddSubscriber(ctx context.Context, orgID, email,
 		if err := tenant.RequireOwned(ctx, tx, tenant.EmailLists, orgID, listID); err != nil {
 			return nil, err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO email_list_subscribers (list_id, subscriber_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, listID, subscriber.ID)
+		added, err := tx.ExecContext(ctx, `INSERT INTO email_list_subscribers (list_id, subscriber_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, listID, subscriber.ID)
 		if err != nil {
 			return nil, err
+		}
+		if n, err := added.RowsAffected(); err != nil {
+			return nil, err
+		} else if n == 0 {
+			continue // already on the list: do not count it twice
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE email_lists SET subscriber_count = subscriber_count + 1 WHERE id = $1 AND organization_id = $2`, listID, orgID)
 		if err != nil {
@@ -119,11 +164,82 @@ func (s *EmailMarketingService) AddSubscriber(ctx context.Context, orgID, email,
 		}
 	}
 
+	subscriber, err = scanSubscriber(tx.QueryRowContext(ctx, `SELECT `+subscriberColumns+` FROM email_subscribers WHERE id = $1 AND organization_id = $2`, subscriber.ID, orgID))
+	if err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 
 	return subscriber, nil
+}
+
+var (
+	// ErrInvalidConsent means the evidence is not complete.
+	ErrInvalidConsent = errors.New("consent needs a source, a wording version and the time it was given, which cannot be in the future")
+	// ErrConsentWithdrawn means the person unsubscribed. Nobody can undo that for them.
+	ErrConsentWithdrawn = errors.New("this person has unsubscribed, so consent cannot be recorded for them")
+)
+
+func checkConsent(consent *domain.EmailConsent) error {
+	consent.Source, consent.WordingVersion = strings.TrimSpace(consent.Source), strings.TrimSpace(consent.WordingVersion)
+	if consent.Source == "" || utf8.RuneCountInString(consent.Source) > 100 ||
+		consent.WordingVersion == "" || utf8.RuneCountInString(consent.WordingVersion) > 50 ||
+		consent.ObtainedAt.IsZero() || consent.ObtainedAt.After(time.Now().Add(5*time.Minute)) {
+		return ErrInvalidConsent
+	}
+	return nil
+}
+
+// grantConsent reports false for a person who unsubscribed.
+func grantConsent(ctx context.Context, tx *sql.Tx, orgID, subscriberID string, consent *domain.EmailConsent) (bool, error) {
+	done, err := tx.ExecContext(ctx, `
+		UPDATE email_subscribers es SET consent_state = 'granted', consent_source = $3, consent_wording_version = $4,
+			consent_at = $5, consent_recorded_by = NULLIF($6, '')::uuid, updated_at = NOW()
+		WHERE es.id = $1 AND es.organization_id = $2 AND es.consent_state <> 'withdrawn' AND NOT EXISTS (
+			SELECT 1 FROM email_suppressions x WHERE x.organization_id = es.organization_id AND x.email = LOWER(BTRIM(es.email)))
+	`, subscriberID, orgID, consent.Source, consent.WordingVersion, consent.ObtainedAt, consent.RecordedBy)
+	if err != nil {
+		return false, err
+	}
+	n, err := done.RowsAffected()
+	return n > 0, err
+}
+
+// RecordConsent stores the consent of a person who is on file already.
+func (s *EmailMarketingService) RecordConsent(ctx context.Context, orgID, subscriberID string, consent *domain.EmailConsent) (*domain.EmailSubscriber, error) {
+	if err := checkConsent(consent); err != nil {
+		return nil, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err := tenant.RequireOwned(ctx, tx, tenant.EmailSubscribers, orgID, subscriberID); err != nil {
+		return nil, err
+	}
+	if granted, err := grantConsent(ctx, tx, orgID, subscriberID, consent); err != nil {
+		return nil, err
+	} else if !granted {
+		return nil, ErrConsentWithdrawn
+	}
+	subscriber, err := scanSubscriber(tx.QueryRowContext(ctx, `SELECT `+subscriberColumns+` FROM email_subscribers WHERE id = $1 AND organization_id = $2`, subscriberID, orgID))
+	if err != nil {
+		return nil, err
+	}
+	return subscriber, tx.Commit()
+}
+
+const subscriberColumns = `id, organization_id, email, COALESCE(first_name, ''), COALESCE(last_name, ''), status, COALESCE(source, ''),
+	consent_state, COALESCE(consent_source, ''), COALESCE(consent_wording_version, ''), consent_at, consent_withdrawn_at, created_at`
+
+func scanSubscriber(row interface{ Scan(...any) error }) (*domain.EmailSubscriber, error) {
+	sub := &domain.EmailSubscriber{}
+	err := row.Scan(&sub.ID, &sub.OrganizationID, &sub.Email, &sub.FirstName, &sub.LastName, &sub.Status, &sub.Source,
+		&sub.ConsentState, &sub.ConsentSource, &sub.ConsentWordingVersion, &sub.ConsentAt, &sub.ConsentWithdrawnAt, &sub.CreatedAt)
+	return sub, err
 }
 
 // GetSubscribers retrieves subscribers for an organization
@@ -135,7 +251,7 @@ func (s *EmailMarketingService) GetSubscribers(ctx context.Context, orgID string
 		return nil, 0, err
 	}
 
-	query := `SELECT id, organization_id, email, first_name, last_name, status, source, created_at 
+	query := `SELECT ` + subscriberColumns + `
 	          FROM email_subscribers WHERE organization_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3`
 
 	rows, err := s.db.QueryContext(ctx, query, orgID, limit, offset)
@@ -146,8 +262,7 @@ func (s *EmailMarketingService) GetSubscribers(ctx context.Context, orgID string
 
 	subscribers := make([]*domain.EmailSubscriber, 0)
 	for rows.Next() {
-		sub := &domain.EmailSubscriber{}
-		err := rows.Scan(&sub.ID, &sub.OrganizationID, &sub.Email, &sub.FirstName, &sub.LastName, &sub.Status, &sub.Source, &sub.CreatedAt)
+		sub, err := scanSubscriber(rows)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -158,49 +273,32 @@ func (s *EmailMarketingService) GetSubscribers(ctx context.Context, orgID string
 }
 
 // CreateCampaign creates a new email campaign
-func (s *EmailMarketingService) CreateCampaign(ctx context.Context, orgID, name, subject, fromName, fromEmail, htmlContent string, listIDs []string) (*domain.EmailCampaign, error) {
-	campaign := &domain.EmailCampaign{
-		ID:             uuid.New().String(),
-		OrganizationID: orgID,
-		Name:           name,
-		Subject:        subject,
-		FromName:       fromName,
-		FromEmail:      fromEmail,
-		HTMLContent:    htmlContent,
-		Status:         "draft",
-		CreatedAt:      time.Now(),
-		UpdatedAt:      time.Now(),
+func (s *EmailMarketingService) CreateCampaign(ctx context.Context, orgID string, in EmailCampaignInput) (*domain.EmailCampaign, error) {
+	if err := in.check(); err != nil {
+		return nil, err
 	}
-
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
 
-	query := `INSERT INTO email_campaigns (id, organization_id, name, subject, from_name, from_email, html_content, status, created_at, updated_at)
-	          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`
-	_, err = tx.ExecContext(ctx, query, campaign.ID, campaign.OrganizationID, campaign.Name, campaign.Subject, campaign.FromName, campaign.FromEmail, campaign.HTMLContent, campaign.Status, campaign.CreatedAt, campaign.UpdatedAt)
+	id := uuid.New().String()
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO email_campaigns (id, organization_id, name, subject, from_name, from_email, html_content, status,
+			utm_source, utm_medium, utm_campaign, utm_content, planned_budget)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, 'draft', NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), $12)
+	`, id, orgID, in.Name, in.Subject, in.FromName, in.FromEmail, in.HTMLContent, in.UTMSource, in.UTMMedium, in.UTMCampaign, in.UTMContent, in.PlannedBudget)
 	if err != nil {
 		return nil, err
 	}
-
-	// Link lists
-	for _, listID := range listIDs {
-		if err := tenant.RequireOwned(ctx, tx, tenant.EmailLists, orgID, listID); err != nil {
-			return nil, err
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO email_campaign_lists (campaign_id, list_id) VALUES ($1, $2)`, campaign.ID, listID)
-		if err != nil {
-			return nil, err
-		}
+	if err := linkLists(ctx, tx, orgID, id, in.ListIDs); err != nil {
+		return nil, err
 	}
-
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-
-	return campaign, nil
+	return s.GetCampaign(ctx, orgID, id)
 }
 
 // GetCampaigns retrieves campaigns for an organization
@@ -212,8 +310,9 @@ func (s *EmailMarketingService) GetCampaigns(ctx context.Context, orgID string, 
 		return nil, 0, err
 	}
 
-	query := `SELECT id, organization_id, name, subject, status, recipient_count, sent_count, opened_count, clicked_count, open_rate, click_rate, created_at 
-	          FROM email_campaigns WHERE organization_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3`
+	query := `SELECT c.id, c.organization_id, c.name, c.subject, c.status, c.recipient_count, c.sent_count, c.opened_count, c.clicked_count, COALESCE(c.bounced_count, 0), c.open_rate, c.click_rate, c.created_at,
+	          COALESCE(c.utm_source, ''), COALESCE(c.utm_medium, ''), COALESCE(c.utm_campaign, ''), COALESCE(c.utm_content, ''), c.planned_budget, ` + approvalColumns + `
+	          FROM email_campaigns c WHERE c.organization_id = $1 ORDER BY c.created_at DESC LIMIT $2 OFFSET $3`
 
 	rows, err := s.db.QueryContext(ctx, query, orgID, limit, offset)
 	if err != nil {
@@ -224,7 +323,8 @@ func (s *EmailMarketingService) GetCampaigns(ctx context.Context, orgID string, 
 	campaigns := make([]*domain.EmailCampaign, 0)
 	for rows.Next() {
 		camp := &domain.EmailCampaign{}
-		err := rows.Scan(&camp.ID, &camp.OrganizationID, &camp.Name, &camp.Subject, &camp.Status, &camp.RecipientCount, &camp.SentCount, &camp.OpenedCount, &camp.ClickedCount, &camp.OpenRate, &camp.ClickRate, &camp.CreatedAt)
+		err := rows.Scan(append([]any{&camp.ID, &camp.OrganizationID, &camp.Name, &camp.Subject, &camp.Status, &camp.RecipientCount, &camp.SentCount, &camp.OpenedCount, &camp.ClickedCount, &camp.BouncedCount, &camp.OpenRate, &camp.ClickRate, &camp.CreatedAt,
+			&camp.UTMSource, &camp.UTMMedium, &camp.UTMCampaign, &camp.UTMContent, &camp.PlannedBudget}, approvalFields(&camp.CampaignApproval)...)...)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -289,8 +389,18 @@ func (s *SocialMediaService) SchedulePost(ctx context.Context, orgID, postID, ac
 	}
 	defer tx.Rollback()
 
-	if err := tenant.RequireOwned(ctx, tx, tenant.SocialPosts, orgID, postID); err != nil {
-		return err
+	// The lock keeps the content as it was approved until the plan is stored.
+	var status string
+	var approved bool
+	err = tx.QueryRowContext(ctx, `
+		SELECT status, approved_at IS NOT NULL FROM social_posts WHERE id = $1 AND organization_id = $2 FOR UPDATE
+	`, postID, orgID).Scan(&status, &approved)
+	if err != nil {
+		return tenant.NotFound(err)
+	}
+	// An approved post may be planned for more than one account.
+	if !approved || (status != "approved" && status != "scheduled") {
+		return domain.ErrNotApproved
 	}
 	if err := tenant.RequireOwned(ctx, tx, tenant.SocialAccounts, orgID, accountID); err != nil {
 		return err
@@ -621,13 +731,13 @@ func (s *ReportingService) GetMarketingOverview(ctx context.Context, orgID strin
 
 	// Email stats
 	var emailStats struct {
-		TotalCampaigns   int
-		TotalSent        int
-		TotalOpens       int
-		TotalClicks      int
-		AvgOpenRate      float64
-		AvgClickRate     float64
-		TotalSubscribers int
+		TotalCampaigns int `json:"total_campaigns"`
+		TotalSent int `json:"total_sent"`
+		TotalOpens int `json:"total_opens"`
+		TotalClicks int `json:"total_clicks"`
+		AvgOpenRate float64 `json:"avg_open_rate"`
+		AvgClickRate float64 `json:"avg_click_rate"`
+		TotalSubscribers int `json:"total_subscribers"`
 	}
 
 	err := s.db.QueryRowContext(ctx, `
@@ -656,11 +766,11 @@ func (s *ReportingService) GetMarketingOverview(ctx context.Context, orgID strin
 
 	// Social stats
 	var socialStats struct {
-		TotalPosts     int
-		ScheduledPosts int
-		PublishedPosts int
-		TotalImpressions int64
-		TotalEngagement  int64
+		TotalPosts int `json:"total_posts"`
+		ScheduledPosts int `json:"scheduled_posts"`
+		PublishedPosts int `json:"published_posts"`
+		TotalImpressions int64 `json:"total_impressions"`
+		TotalEngagement int64 `json:"total_engagement"`
 	}
 
 	s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM social_posts WHERE organization_id = $1`, orgID).Scan(&socialStats.TotalPosts)
@@ -673,11 +783,11 @@ func (s *ReportingService) GetMarketingOverview(ctx context.Context, orgID strin
 
 	// Landing page stats
 	var landingStats struct {
-		TotalPages       int
-		ActivePages      int
-		TotalViews       int64
-		TotalLeads       int
-		AvgConversionRate float64
+		TotalPages int `json:"total_pages"`
+		ActivePages int `json:"active_pages"`
+		TotalViews int64 `json:"total_views"`
+		TotalLeads int `json:"total_leads"`
+		AvgConversionRate float64 `json:"avg_conversion_rate"`
 	}
 
 	s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM landing_pages WHERE organization_id = $1`, orgID).Scan(&landingStats.TotalPages)
@@ -689,11 +799,11 @@ func (s *ReportingService) GetMarketingOverview(ctx context.Context, orgID strin
 
 	// Influencer stats
 	var influencerStats struct {
-		TotalInfluencers     int
-		ActiveCampaigns      int
-		TotalCollaborations  int
-		TotalReach           int64
-		TotalSpend           float64
+		TotalInfluencers int `json:"total_influencers"`
+		ActiveCampaigns int `json:"active_campaigns"`
+		TotalCollaborations int `json:"total_collaborations"`
+		TotalReach int64 `json:"total_reach"`
+		TotalSpend float64 `json:"total_spend"`
 	}
 
 	s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM influencers WHERE organization_id = $1`, orgID).Scan(&influencerStats.TotalInfluencers)

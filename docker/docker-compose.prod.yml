@@ -1,0 +1,165 @@
+# Production stack. Use docker/prod.sh, which checks the env file first; see RUNBOOK.md.
+# Separate from docker-compose.yml and docker-compose.dev.yml: other project name, volume and images.
+# No sample data: the schema comes only from api-go/migrations.
+name: marketing-campaign
+
+x-service: &service
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+services:
+  db:
+    <<: *service
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+    user: postgres
+    environment:
+      POSTGRES_USER: campaign
+      POSTGRES_DB: campaign
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?missing in the env file}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    networks: [data] # no ports: reachable only by the containers below
+    healthcheck:
+      # Over TCP: the temporary server of the first start listens on the socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "campaign", "-d", "campaign"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    shm_size: 128m
+    mem_limit: 1g
+    stop_grace_period: 1m
+
+  # Runs once per start and exits. Each migration is applied once; the APIs wait for its success.
+  migrate:
+    <<: *service
+    image: marketing-campaign-migrate:${APP_VERSION:-local}
+    build:
+      context: ..
+      dockerfile: docker/prod/migrate.Dockerfile
+    restart: "no"
+    environment:
+      PGHOST: db
+      PGUSER: campaign
+      PGDATABASE: campaign
+      PGPASSWORD: ${POSTGRES_PASSWORD:?missing in the env file}
+    depends_on:
+      db: { condition: service_healthy }
+    networks: [data]
+    mem_limit: 256m
+
+  api-go:
+    <<: *service
+    image: marketing-campaign-api-go:${APP_VERSION:-local}
+    build:
+      context: ..
+      dockerfile: docker/prod/api-go.Dockerfile
+    environment:
+      PORT: "8080"
+      GRPC_PORT: "9090"
+      # The drivers take the password from PGPASSWORD, so no address contains it.
+      DATABASE_URL: postgresql://campaign@db:5432/campaign?sslmode=disable
+      PGPASSWORD: ${POSTGRES_PASSWORD:?missing in the env file}
+      JWT_SECRET: ${JWT_SECRET:?missing in the env file}
+      FRONTEND_URL: ${FRONTEND_URL:?missing in the env file}
+      # Signs unsubscribe links. Empty: a key made from JWT_SECRET, and then changing JWT_SECRET breaks links in sent mail.
+      UNSUBSCRIBE_SIGNING_KEY: ${UNSUBSCRIBE_SIGNING_KEY:-}
+      # Optional providers. Empty means off.
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-}
+      EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-}
+      EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-}
+      SENDGRID_API_KEY: ${SENDGRID_API_KEY:-}
+      AWS_REGION: ${AWS_REGION:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      TWILIO_ACCOUNT_SID: ${TWILIO_ACCOUNT_SID:-}
+      TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      TWILIO_PHONE_NUMBER: ${TWILIO_PHONE_NUMBER:-}
+      FACEBOOK_APP_ID: ${FACEBOOK_APP_ID:-}
+      FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-}
+      SHOPEE_PARTNER_ID: ${SHOPEE_PARTNER_ID:-}
+      SHOPEE_PARTNER_KEY: ${SHOPEE_PARTNER_KEY:-}
+      SHOPEE_REDIRECT_URL: ${SHOPEE_REDIRECT_URL:-}
+      TIKTOK_APP_ID: ${TIKTOK_APP_ID:-}
+      TIKTOK_APP_SECRET: ${TIKTOK_APP_SECRET:-}
+      TIKTOK_REDIRECT_URL: ${TIKTOK_REDIRECT_URL:-}
+    depends_on:
+      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    networks: [data, app]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    mem_limit: 256m
+
+  api-python:
+    <<: *service
+    image: marketing-campaign-api-python:${APP_VERSION:-local}
+    build:
+      context: ..
+      dockerfile: docker/prod/api-python.Dockerfile
+    environment:
+      DATABASE_URL: postgresql://campaign@db:5432/campaign?sslmode=disable
+      PGPASSWORD: ${POSTGRES_PASSWORD:?missing in the env file}
+      JWT_SECRET: ${JWT_SECRET:?missing in the env file}
+      GO_API_URL: http://api-go:8080
+      GRPC_SERVER_URL: api-go:9090
+      # Google Search Console, optional. GSC_CREDENTIALS_PATH in the env file is the key file on
+      # this machine; the container gets it read-only. Without it /dev/null is mounted and the
+      # setting stays empty, so the source is off.
+      GSC_SITE_URL: ${GSC_SITE_URL:-}
+      GSC_CREDENTIALS_PATH: ${GSC_CREDENTIALS_PATH:+/run/gsc-credentials.json}
+      DEBUG: "false"
+      LOG_LEVEL: info
+    volumes:
+      - ${GSC_CREDENTIALS_PATH:-/dev/null}:/run/gsc-credentials.json:ro
+    depends_on:
+      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    networks: [data, app]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8081/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    mem_limit: 768m
+
+  web:
+    <<: *service
+    image: marketing-campaign-web:${APP_VERSION:-local}
+    build:
+      context: ..
+      dockerfile: docker/prod/web.Dockerfile
+      args:
+        # Written into the build: the web server passes /api/go and /api/python on to these.
+        NEXT_PUBLIC_API_GO_URL: http://api-go:8080
+        NEXT_PUBLIC_API_PYTHON_URL: http://api-python:8081
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000" # this machine only; put a TLS proxy in front
+    depends_on:
+      api-go: { condition: service_healthy }
+      api-python: { condition: service_healthy }
+    networks: [app]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    mem_limit: 512m
+
+volumes:
+  db_data:
+
+networks:
+  data:
+    internal: true
+  app:

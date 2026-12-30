@@ -43,10 +43,17 @@ type routeCase struct {
 
 var routeCases = map[string]routeCase{
 	"GET /api/v1/auth/me":                   {exempt: "returns the user named in the token"},
+	"PUT /api/v1/auth/me":                   {exempt: "changes the user named in the token"},
+	"POST /api/v1/auth/change-password":     {exempt: "changes the user named in the token"},
 	"POST /api/v1/auth/logout":              {exempt: "revokes the token it was called with"},
 	"POST /api/v1/auth/resend-verification": {exempt: "mails the user named in the token"},
 
 	"GET /api/v1/dashboard": {aggregate: true},
+
+	"GET /api/v1/notifications":              {list: true},
+	"GET /api/v1/notifications/unread-count": {aggregate: true},
+	"POST /api/v1/notifications/:id/read":    {path: "/notifications/{notification}/read"},
+	"POST /api/v1/notifications/read-all":    {keeps: "notifications"},
 
 	"GET /api/v1/campaigns":               {list: true},
 	"GET /api/v1/campaigns/:id":           {path: "/campaigns/{campaign}"},
@@ -102,15 +109,32 @@ var routeCases = map[string]routeCase{
 	"GET /api/v1/integrations/oauth/:platform":          {exempt: "builds a URL, reads no stored data"},
 	"GET /api/v1/integrations/oauth/:platform/callback": {exempt: "exchanges a code with the platform; TestOAuthConnection checks who may finish it"},
 
+	"POST /api/v1/email/campaigns/:id/submit":  {path: "/email/campaigns/{email-draft}/submit"},
+	"POST /api/v1/email/campaigns/:id/approve": {path: "/email/campaigns/{email-waiting}/approve"},
+	"POST /api/v1/email/campaigns/:id/reject":  {path: "/email/campaigns/{email-waiting}/reject", body: map[string]any{"reason": "no"}},
+	"POST /api/v1/sms/campaigns/:id/submit":  {path: "/sms/campaigns/{sms-draft}/submit"},
+	"POST /api/v1/sms/campaigns/:id/approve": {path: "/sms/campaigns/{sms-waiting}/approve"},
+	"POST /api/v1/sms/campaigns/:id/reject":  {path: "/sms/campaigns/{sms-waiting}/reject", body: map[string]any{"reason": "no"}},
+	"POST /api/v1/social-pub/posts/:id/submit":  {path: "/social-pub/posts/{publish-draft}/submit"},
+	"POST /api/v1/social-pub/posts/:id/approve": {path: "/social-pub/posts/{publish-waiting}/approve"},
+	"POST /api/v1/social-pub/posts/:id/reject":  {path: "/social-pub/posts/{publish-waiting}/reject", body: map[string]any{"reason": "no"}},
+	"POST /api/v1/social/posts/:id/submit":  {path: "/social/posts/{post-draft}/submit"},
+	"POST /api/v1/social/posts/:id/approve": {path: "/social/posts/{post-waiting}/approve"},
+	"POST /api/v1/social/posts/:id/reject":  {path: "/social/posts/{post-waiting}/reject", body: map[string]any{"reason": "no"}},
+	"GET /api/v1/email/campaigns/:id":  {path: "/email/campaigns/{email-campaign}"},
+	"PUT /api/v1/email/campaigns/:id":  {path: "/email/campaigns/{email-campaign}", body: map[string]any{"name": "New", "subject": "Hello"}, refs: map[string]string{"list_ids[]": "list"}},
+	"PUT /api/v1/sms/campaigns/:id":    {path: "/sms/campaigns/{sms-campaign}", body: map[string]any{"name": "New", "message_template": "Hello"}, refs: map[string]string{"list_id": "sms-list"}},
+
 	"GET /api/v1/email/lists":                   {list: true},
 	"POST /api/v1/email/lists":                  {body: map[string]any{"name": "New"}, creates: "email_lists"},
 	"GET /api/v1/email/subscribers":             {list: true},
 	"POST /api/v1/email/subscribers":            {body: map[string]any{"email": "new@example.test"}, refs: map[string]string{"list_ids[]": "list"}, creates: "email_subscribers"},
+	"POST /api/v1/email/subscribers/:id/consent": {path: "/email/subscribers/{subscriber}/consent", body: map[string]any{"source": "form", "wording_version": "v1", "obtained_at": "2026-11-01T09:00:00Z"}},
 	"GET /api/v1/email/campaigns":               {list: true},
 	"POST /api/v1/email/campaigns":              {body: map[string]any{"name": "New", "subject": "Hello"}, refs: map[string]string{"list_ids[]": "list"}, creates: "email_campaigns"},
 	"POST /api/v1/email/campaigns/:id/send":     {path: "/email/campaigns/{email-campaign}/send"},
 	"GET /api/v1/email/campaigns/:id/analytics": {path: "/email/campaigns/{email-campaign}/analytics"},
-	"POST /api/v1/email/ab-tests":               {body: map[string]any{}, refs: map[string]string{"campaign_id_a": "email-campaign", "campaign_id_b": "email-campaign-2"}},
+	"POST /api/v1/email/ab-tests":               {body: map[string]any{}, refs: map[string]string{"campaign_id_a": "email-draft", "campaign_id_b": "email-campaign-2"}},
 	"GET /api/v1/email/ab-tests":                {list: true},
 	"POST /api/v1/email/ab-tests/:id/complete":  {path: "/email/ab-tests/{email-ab-test}/complete"},
 	"POST /api/v1/email/track":                  {body: map[string]any{"event_type": "opened"}, refs: map[string]string{"send_id": "send"}, creates: "email_events"},
@@ -198,6 +222,8 @@ var publicRoutes = map[string]bool{
 	"POST /api/v1/auth/verify-email":            true,
 	"GET /api/v1/email/track/open":              true,
 	"GET /api/v1/email/track/click":             true,
+	"GET /api/v1/email/unsubscribe":             true,
+	"POST /api/v1/email/unsubscribe":            true,
 	"POST /api/v1/affiliates/track/click":       true,
 	"POST /api/v1/affiliates/track/signup":      true,
 	"POST /api/v1/affiliates/track/conversion":  true,
@@ -392,6 +418,7 @@ func (api *isolationAPI) checkAggregate(t *testing.T, method, route string) {
 	api.exec(t, `UPDATE campaigns SET spent = 999 WHERE id = $1`, alpha.ids["campaign"])
 	api.exec(t, `UPDATE affiliates SET total_clicks = 999 WHERE id = $1`, alpha.ids["affiliate"])
 	api.insert(t, alpha, "extra", "landing_page_leads", row{"page_id": alpha.ids["page"]})
+	api.insert(t, alpha, "extra-notification", "notifications", row{"user_id": alpha.user, "type": "sent", "link": "/sms"})
 
 	after := api.request(t, method, route, beta.bearer, nil)
 	other := api.request(t, method, route, alpha.bearer, nil)

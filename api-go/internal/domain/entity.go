@@ -50,10 +50,20 @@ type Dashboard struct {
 	ActiveCampaigns int64                `json:"active_campaigns"`
 	TotalSpend      float64              `json:"total_spend"`
 	TotalRevenue    float64              `json:"total_revenue"`
+	RevenueRecorded bool                 `json:"revenue_recorded"` // false: revenue and ROI are unknown, not zero
 	ROI             float64              `json:"roi"`
 	ConversionRate  float64              `json:"conversion_rate"`
-	TopChannels     []ChannelPerformance `json:"top_channels"`
+	TopChannels     []ChannelPerformance `json:"top_channels"` // share of the clicks, in percent
+	ByType          []TypePerformance    `json:"by_type"`
 	RecentCampaigns []Campaign           `json:"recent_campaigns"`
+}
+
+// TypePerformance adds up the campaigns of one type or channel
+type TypePerformance struct {
+	Name        string  `json:"name"`
+	Clicks      int64   `json:"clicks"`
+	Conversions int64   `json:"conversions"`
+	Spend       float64 `json:"spend"`
 }
 
 // ChannelPerformance represents performance by channel

@@ -12,28 +12,56 @@ import AddIcon from '@mui/icons-material/Add'
 import EditIcon from '@mui/icons-material/Edit'
 import DeleteIcon from '@mui/icons-material/Delete'
 import EventIcon from '@mui/icons-material/Event'
-import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline'
-import { calendarApi } from '@/lib/api-client'
+import { calendarApi, unifiedCampaignApi } from '@/lib/api-client'
 import { useToast } from '@/hooks/useToast'
 import { ConfirmDialog, useConfirmDialog } from '@/components/ConfirmDialog'
 import { EmptyState } from '@/components/EmptyState'
 import { formatDate } from '@/lib/utils'
+import { LoadError } from '@/components/LoadError'
+import { CHANNELS, channelLabel } from '@/lib/channels'
 
-const EVENT_TYPES = ['campaign', 'content', 'launch', 'deadline', 'meeting', 'review', 'other']
+// The server only accepts these event types (marketing_calendar check).
+const EVENT_TYPES = [
+  'campaign_launch', 'campaign_end', 'content_publish', 'social_post', 'email_send', 'sms_send',
+  'event', 'trade_show', 'webinar', 'deadline', 'review', 'approval', 'milestone', 'custom',
+]
+
+const typeLabel = (t: string) => t.charAt(0).toUpperCase() + t.slice(1).replace(/_/g, ' ')
 
 const EVENT_TYPE_COLORS: Record<string, 'primary' | 'secondary' | 'success' | 'warning' | 'info' | 'error'> = {
-  campaign: 'primary',
-  content: 'secondary',
-  launch: 'success',
+  campaign_launch: 'success',
+  campaign_end: 'warning',
+  content_publish: 'secondary',
+  social_post: 'secondary',
+  email_send: 'info',
+  sms_send: 'info',
   deadline: 'error',
-  meeting: 'info',
   review: 'warning',
-  other: 'primary',
+  approval: 'warning',
+  custom: 'primary',
 }
 
-const CHANNELS = ['all', 'Google Ads', 'Facebook', 'Instagram', 'TikTok', 'Twitter/X', 'LinkedIn', 'YouTube', 'Email', 'SEO', 'Offline']
+// The server keeps start_time and end_time as full date-times; the form edits a date and a time.
+const toParts = (iso?: string | null) => {
+  if (!iso) return { date: '', time: '' }
+  const d = new Date(iso)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return { date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, time: `${pad(d.getHours())}:${pad(d.getMinutes())}` }
+}
 
-const defaultEvents: any[] = []
+const toIso = (date: string, time: string) => new Date(`${date}T${time || '00:00'}`).toISOString()
+
+const emptyForm = () => ({
+  title: '',
+  description: '',
+  start_date: new Date().toISOString().split('T')[0],
+  end_date: '',
+  start_time: '09:00',
+  end_time: '10:00',
+  event_type: 'campaign_launch',
+  channel: '',
+  campaign_id: '',
+})
 
 export default function CalendarPage() {
   const queryClient = useQueryClient()
@@ -42,18 +70,7 @@ export default function CalendarPage() {
 
   const [openDialog, setOpenDialog] = useState(false)
   const [editingEvent, setEditingEvent] = useState<any>(null)
-  const [formData, setFormData] = useState({
-    title: '',
-    description: '',
-    start_date: new Date().toISOString().split('T')[0],
-    end_date: '',
-    start_time: '09:00',
-    end_time: '10:00',
-    event_type: 'campaign',
-    channel: '',
-    campaign_id: '',
-    color: '',
-  })
+  const [formData, setFormData] = useState(emptyForm())
 
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
@@ -64,25 +81,43 @@ export default function CalendarPage() {
     queryKey: ['calendar-events', startDate, endDate, channelFilter, eventTypeFilter],
     queryFn: () => {
       const params: any = {}
-      if (startDate) params.start = startDate
-      if (endDate) params.end = endDate
+      if (startDate) params.start = toIso(startDate, '00:00')
+      if (endDate) params.end = toIso(endDate, '23:59')
       if (channelFilter !== 'all') params.channel = channelFilter
       if (eventTypeFilter !== 'all') params.event_type = eventTypeFilter
       return calendarApi.getEvents(params)
     },
-    initialData: { events: defaultEvents },
   })
 
-  const events = eventsData?.events || defaultEvents
+  const { data: campaignsData } = useQuery({
+    queryKey: ['unified-campaigns', 'all'],
+    queryFn: () => unifiedCampaignApi.getAll(),
+  })
+
+  const events = eventsData?.events ?? []
+  const campaignOptions: any[] = campaignsData?.campaigns ?? []
+
+  const toBody = (data: typeof formData) => ({
+    title: data.title,
+    description: data.description,
+    event_type: data.event_type,
+    channel: data.channel || undefined,
+    campaign_id: data.campaign_id || undefined,
+    all_day: data.start_time === '',
+    start_time: toIso(data.start_date, data.start_time),
+    end_time: data.end_time !== '' || data.end_date !== ''
+      ? toIso(data.end_date || data.start_date, data.end_time)
+      : undefined,
+  })
 
   const createMutation = useMutation({
     mutationFn: async (data: typeof formData) => {
-      await calendarApi.createEvent(data)
+      await calendarApi.createEvent(toBody(data))
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['calendar-events'] })
       setOpenDialog(false)
-      setFormData({ title: '', description: '', start_date: new Date().toISOString().split('T')[0], end_date: '', start_time: '09:00', end_time: '10:00', event_type: 'campaign', channel: '', campaign_id: '', color: '' })
+      setFormData(emptyForm())
       setEditingEvent(null)
       toast.success('Event created successfully')
     },
@@ -93,7 +128,9 @@ export default function CalendarPage() {
 
   const updateMutation = useMutation({
     mutationFn: async ({ id, data }: { id: string; data: typeof formData }) => {
-      await calendarApi.updateEvent(id, data)
+      const body = toBody(data)
+      // A field that was emptied is sent as '', or the server would keep what it has.
+      await calendarApi.updateEvent(id, { ...body, channel: data.channel, campaign_id: data.campaign_id, end_time: body.end_time ?? '' })
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['calendar-events'] })
@@ -121,7 +158,7 @@ export default function CalendarPage() {
 
   const handleOpenDialog = () => {
     setEditingEvent(null)
-    setFormData({ title: '', description: '', start_date: new Date().toISOString().split('T')[0], end_date: '', start_time: '09:00', end_time: '10:00', event_type: 'campaign', channel: '', campaign_id: '', color: '' })
+    setFormData(emptyForm())
     setOpenDialog(true)
   }
 
@@ -174,8 +211,9 @@ export default function CalendarPage() {
               <FormControl fullWidth size="small">
                 <InputLabel>Channel</InputLabel>
                 <Select value={channelFilter} label="Channel" onChange={(e) => setChannelFilter(e.target.value)}>
+                  <MenuItem value="all">All Channels</MenuItem>
                   {CHANNELS.map((ch) => (
-                    <MenuItem key={ch} value={ch}>{ch === 'all' ? 'All Channels' : ch}</MenuItem>
+                    <MenuItem key={ch.value} value={ch.value}>{ch.label}</MenuItem>
                   ))}
                 </Select>
               </FormControl>
@@ -186,7 +224,7 @@ export default function CalendarPage() {
                 <Select value={eventTypeFilter} label="Event Type" onChange={(e) => setEventTypeFilter(e.target.value)}>
                   <MenuItem value="all">All Types</MenuItem>
                   {EVENT_TYPES.map((t) => (
-                    <MenuItem key={t} value={t}>{t.charAt(0).toUpperCase() + t.slice(1)}</MenuItem>
+                    <MenuItem key={t} value={t}>{typeLabel(t)}</MenuItem>
                   ))}
                 </Select>
               </FormControl>
@@ -204,12 +242,8 @@ export default function CalendarPage() {
       <Card>
         <CardContent>
           {isLoading ? <Skeleton height={300} /> : error ? (
-            <Box sx={{ py: 8, textAlign: 'center' }}>
-              <ErrorOutlineIcon sx={{ fontSize: 64, color: 'error.main', mb: 2 }} />
-              <Typography variant="h6" color="error" gutterBottom>Failed to load calendar events</Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-                {error instanceof Error ? error.message : 'An unexpected error occurred'}
-              </Typography>
+            <Box sx={{ py: 4 }}>
+              <LoadError what="calendar events" />
               <Button variant="contained" onClick={() => refetch()}>Retry</Button>
             </Box>
           ) : (
@@ -241,9 +275,9 @@ export default function CalendarPage() {
                             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                               <EventIcon fontSize="small" color="action" />
                               <Box>
-                                <Typography variant="body2" fontWeight="medium">{formatDate(event.start_date)}</Typography>
-                                {event.end_date && event.end_date !== event.start_date && (
-                                  <Typography variant="caption" color="text.secondary">to {formatDate(event.end_date)}</Typography>
+                                <Typography variant="body2" fontWeight="medium">{formatDate(event.start_time)}</Typography>
+                                {event.end_time && toParts(event.end_time).date !== toParts(event.start_time).date && (
+                                  <Typography variant="caption" color="text.secondary">to {formatDate(event.end_time)}</Typography>
                                 )}
                               </Box>
                             </Box>
@@ -253,18 +287,18 @@ export default function CalendarPage() {
                           </TableCell>
                           <TableCell>
                             <Chip
-                              label={event.event_type || 'other'}
+                              label={typeLabel(event.event_type)}
                               size="small"
-                              color={EVENT_TYPE_COLORS[event.event_type || 'other'] || 'default'}
+                              color={EVENT_TYPE_COLORS[event.event_type] || 'primary'}
                             />
                           </TableCell>
                           <TableCell>
                             {event.channel ? (
-                              <Chip label={event.channel} size="small" variant="outlined" />
+                              <Chip label={channelLabel(event.channel)} size="small" variant="outlined" />
                             ) : '-'}
                           </TableCell>
                           <TableCell>
-                            {event.start_time ? `${event.start_time} - ${event.end_time || ''}` : 'All day'}
+                            {event.all_day ? 'All day' : `${toParts(event.start_time).time}${event.end_time ? ` - ${toParts(event.end_time).time}` : ''}`}
                           </TableCell>
                           <TableCell>
                             <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -275,17 +309,18 @@ export default function CalendarPage() {
                             <Box sx={{ display: 'flex', gap: 0.5 }}>
                               <IconButton size="small" onClick={() => {
                                 setEditingEvent(event)
+                                const start = toParts(event.start_time)
+                                const end = toParts(event.end_time)
                                 setFormData({
                                   title: event.title || '',
                                   description: event.description || '',
-                                  start_date: event.start_date || new Date().toISOString().split('T')[0],
-                                  end_date: event.end_date || '',
-                                  start_time: event.start_time || '09:00',
-                                  end_time: event.end_time || '10:00',
-                                  event_type: event.event_type || 'campaign',
+                                  start_date: start.date,
+                                  end_date: end.date,
+                                  start_time: event.all_day ? '' : start.time,
+                                  end_time: event.all_day ? '' : end.time,
+                                  event_type: event.event_type,
                                   channel: event.channel || '',
                                   campaign_id: event.campaign_id || '',
-                                  color: event.color || '',
                                 })
                                 setOpenDialog(true)
                               }} title="Edit" aria-label="Edit event">
@@ -321,12 +356,17 @@ export default function CalendarPage() {
               <Select value={formData.event_type} label="Event Type"
                 onChange={(e) => setFormData({ ...formData, event_type: e.target.value })}>
                 {EVENT_TYPES.map((t) => (
-                  <MenuItem key={t} value={t}>{t.charAt(0).toUpperCase() + t.slice(1)}</MenuItem>
+                  <MenuItem key={t} value={t}>{typeLabel(t)}</MenuItem>
                 ))}
               </Select>
             </FormControl>
-            <TextField label="Channel" fullWidth value={formData.channel}
-              onChange={(e) => setFormData({ ...formData, channel: e.target.value })} />
+            <TextField label="Channel" fullWidth select value={formData.channel}
+              onChange={(e) => setFormData({ ...formData, channel: e.target.value })}>
+              <MenuItem value="">None</MenuItem>
+              {CHANNELS.map((ch) => (
+                <MenuItem key={ch.value} value={ch.value}>{ch.label}</MenuItem>
+              ))}
+            </TextField>
             <Grid container spacing={2}>
               <Grid item xs={6}>
                 <TextField label="Start Date" fullWidth type="date" value={formData.start_date}
@@ -351,8 +391,13 @@ export default function CalendarPage() {
                   InputLabelProps={{ shrink: true }} />
               </Grid>
             </Grid>
-            <TextField label="Campaign ID" fullWidth value={formData.campaign_id}
-              onChange={(e) => setFormData({ ...formData, campaign_id: e.target.value })} />
+            <TextField label="Campaign" fullWidth select value={formData.campaign_id}
+              onChange={(e) => setFormData({ ...formData, campaign_id: e.target.value })}>
+              <MenuItem value="">None</MenuItem>
+              {campaignOptions.map((c) => (
+                <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>
+              ))}
+            </TextField>
             <TextField label="Description" fullWidth multiline rows={3} value={formData.description}
               onChange={(e) => setFormData({ ...formData, description: e.target.value })} />
           </Box>

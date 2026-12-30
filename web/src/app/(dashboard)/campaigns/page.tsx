@@ -16,6 +16,7 @@ import { useToast } from '@/hooks/useToast'
 import { ConfirmDialog, useConfirmDialog } from '@/components/ConfirmDialog'
 import { EmptyState } from '@/components/EmptyState'
 import { formatCurrency, formatDate, formatNumber } from '@/lib/utils'
+import { LoadError } from '@/components/LoadError'
 
 interface Campaign {
   id: string
@@ -32,14 +33,6 @@ interface Campaign {
   budget_utilization: number
   start_date: string
 }
-
-const defaultCampaigns: Campaign[] = [
-  { id: '10000000-0000-0000-0000-000000000001', name: 'Summer Sale 2024', type: 'SEM', status: 'active', budget: 10000, spent: 6500, impressions: 125000, clicks: 4500, conversions: 180, ctr: 3.6, conversion_rate: 4.0, budget_utilization: 65, start_date: '2024-06-01' },
-  { id: '10000000-0000-0000-0000-000000000002', name: 'SEO Organic Growth', type: 'SEO', status: 'active', budget: 5000, spent: 3200, impressions: 85000, clicks: 3200, conversions: 95, ctr: 3.8, conversion_rate: 3.0, budget_utilization: 64, start_date: '2024-05-01' },
-  { id: '10000000-0000-0000-0000-000000000003', name: 'Facebook Brand Awareness', type: 'Social', status: 'paused', budget: 8000, spent: 4100, impressions: 250000, clicks: 8900, conversions: 220, ctr: 3.6, conversion_rate: 2.5, budget_utilization: 51, start_date: '2024-04-15' },
-  { id: '10000000-0000-0000-0000-000000000004', name: 'Email Retargeting Q2', type: 'Email', status: 'completed', budget: 3000, spent: 2850, impressions: 45000, clicks: 2100, conversions: 310, ctr: 4.7, conversion_rate: 14.8, budget_utilization: 95, start_date: '2024-04-01' },
-  { id: '10000000-0000-0000-0000-000000000005', name: 'Google Display Ads', type: 'Display', status: 'active', budget: 6000, spent: 4200, impressions: 180000, clicks: 5400, conversions: 145, ctr: 3.0, conversion_rate: 2.7, budget_utilization: 70, start_date: '2024-05-15' },
-]
 
 export default function CampaignsPage() {
   const queryClient = useQueryClient()
@@ -64,15 +57,14 @@ export default function CampaignsPage() {
   const [page, setPage] = useState(0)
   const pageSize = 20
 
-  const { data: campaignsResponse, isLoading } = useQuery<{ campaigns: Campaign[] }>({
+  const { data: campaignsResponse, isLoading, isError } = useQuery<{ campaigns: Campaign[] }>({
     queryKey: ['campaigns', page, pageSize],
     queryFn: async () => {
-      return campaignApi.getAll(page * pageSize, pageSize)
+      return campaignApi.getAll(pageSize, page * pageSize)
     },
-    initialData: { campaigns: defaultCampaigns },
   })
 
-  const campaigns = campaignsResponse?.campaigns || defaultCampaigns
+  const campaigns = useMemo(() => campaignsResponse?.campaigns ?? [], [campaignsResponse])
 
   // Filter campaigns based on search and filters
   const filteredCampaigns = useMemo(() => {
@@ -165,9 +157,16 @@ export default function CampaignsPage() {
 
   const updateMutation = useMutation({
     mutationFn: async ({ id, data }: { id: string; data: typeof formData }) => {
+      // The server overwrites spent, impressions, clicks and conversions with
+      // what it is sent, so send back the values the campaign already has.
       await campaignApi.update(id, {
         ...data,
         budget: Number(data.budget),
+        status: editingCampaign?.status,
+        spent: editingCampaign?.spent,
+        impressions: editingCampaign?.impressions,
+        clicks: editingCampaign?.clicks,
+        conversions: editingCampaign?.conversions,
       } as any)
     },
     onSuccess: () => {
@@ -318,9 +317,10 @@ export default function CampaignsPage() {
       {/* Campaigns Table */}
       <Card>
         <CardContent>
+          {isError && <LoadError what="campaigns" />}
           {isLoading ? (
             <Skeleton height={300} />
-          ) : (
+          ) : isError ? null : (
             <Box sx={{ overflowX: 'auto' }}>
               <TableContainer>
                 <Table>
@@ -422,13 +422,13 @@ export default function CampaignsPage() {
           )}
 
           {/* Pagination */}
-          {!isLoading && filteredCampaigns.length > 0 && (
+          {!isLoading && !isError && (page > 0 || campaigns.length > 0) && (
             <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', pt: 2 }}>
               <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                Showing {page * pageSize + 1}-{Math.min((page + 1) * pageSize, filteredCampaigns.length)} of {filteredCampaigns.length} results
+                Showing {campaigns.length === 0 ? 0 : page * pageSize + 1}-{page * pageSize + campaigns.length}
               </Typography>
               <Pagination
-                count={Math.ceil(filteredCampaigns.length / pageSize)}
+                count={page + 1 + (campaigns.length === pageSize ? 1 : 0)}
                 page={page + 1}
                 onChange={(_, newPage) => setPage(newPage - 1)}
                 color="primary"

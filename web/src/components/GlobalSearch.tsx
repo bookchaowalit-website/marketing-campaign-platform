@@ -35,7 +35,6 @@ import LinkIcon from '@mui/icons-material/Link'
 import AddIcon from '@mui/icons-material/Add'
 import EventIcon from '@mui/icons-material/Event'
 import ScienceIcon from '@mui/icons-material/Science'
-import SocialDistanceIcon from '@mui/icons-material/SocialDistance'
 import ListAltIcon from '@mui/icons-material/ListAlt'
 import { useSearch } from './SearchContext'
 
@@ -63,7 +62,6 @@ const searchIndex: SearchItem[] = [
   { id: 'nav-email', label: 'Email Campaigns', href: '/email-campaigns', category: 'Navigation', icon: <EmailIcon />, keywords: ['mail', 'newsletter'] },
   { id: 'nav-video', label: 'Video Marketing', href: '/video', category: 'Navigation', icon: <VideoLibraryIcon />, keywords: ['youtube', 'video'] },
   { id: 'nav-seo', label: 'SEO & SEM', href: '/seo', category: 'Navigation', icon: <SearchIcon />, keywords: ['search engine', 'sem', 'optimization'] },
-  { id: 'nav-social', label: 'Social', href: '/social', category: 'Navigation', icon: <SocialDistanceIcon />, keywords: ['social media', 'facebook', 'twitter'] },
   { id: 'nav-competitors', label: 'Competitors', href: '/competitors', category: 'Navigation', icon: <GroupIcon />, keywords: ['competition', 'rival'] },
   { id: 'nav-affiliates', label: 'Affiliates', href: '/affiliates', category: 'Navigation', icon: <PeopleIcon />, keywords: ['affiliate', 'partner'] },
   { id: 'nav-budget', label: 'Budget', href: '/budget', category: 'Navigation', icon: <AttachMoneyIcon />, keywords: ['money', 'spend', 'finance'] },

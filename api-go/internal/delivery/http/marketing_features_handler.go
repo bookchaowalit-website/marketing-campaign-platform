@@ -2,11 +2,13 @@ package http
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/application/service"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
 	"github.com/gin-gonic/gin"
 )
 
@@ -82,19 +84,58 @@ func (h *MarketingFeaturesHandler) AddSubscriber(c *gin.Context) {
 		LastName  string   `json:"last_name"`
 		Source    string   `json:"source"`
 		ListIDs   []string `json:"list_ids"`
+		Consent   *consentRequest `json:"consent"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	subscriber, err := h.emailService.AddSubscriber(c.Request.Context(), organizationID(c), req.Email, req.FirstName, req.LastName, req.Source, req.ListIDs)
+	subscriber, err := h.emailService.AddSubscriber(c.Request.Context(), organizationID(c), req.Email, req.FirstName, req.LastName, req.Source, req.ListIDs, req.Consent.from(c))
+	if errors.Is(err, service.ErrInvalidEmailAddress) || errors.Is(err, service.ErrInvalidConsent) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	if err != nil {
 		respondError(c, err, "Email list not found")
 		return
 	}
 
 	c.JSON(http.StatusCreated, subscriber)
+}
+
+// consentRequest is the evidence of consent in a request.
+type consentRequest struct {
+	Source         string    `json:"source"`
+	WordingVersion string    `json:"wording_version"`
+	ObtainedAt     time.Time `json:"obtained_at"`
+}
+
+func (r *consentRequest) from(c *gin.Context) *domain.EmailConsent {
+	if r == nil {
+		return nil
+	}
+	return &domain.EmailConsent{Source: r.Source, WordingVersion: r.WordingVersion, ObtainedAt: r.ObtainedAt, RecordedBy: c.GetString("user_id")}
+}
+
+// RecordConsent handles POST /api/v1/email/subscribers/:id/consent
+func (h *MarketingFeaturesHandler) RecordConsent(c *gin.Context) {
+	var req consentRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	subscriber, err := h.emailService.RecordConsent(c.Request.Context(), organizationID(c), c.Param("id"), req.from(c))
+	switch {
+	case errors.Is(err, service.ErrInvalidConsent):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	case errors.Is(err, service.ErrConsentWithdrawn):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case err != nil:
+		respondError(c, err, "Subscriber not found")
+	default:
+		c.JSON(http.StatusOK, subscriber)
+	}
 }
 
 // GetSubscribers handles GET /api/v1/email/subscribers
@@ -113,26 +154,44 @@ func (h *MarketingFeaturesHandler) GetSubscribers(c *gin.Context) {
 
 // CreateEmailCampaign handles POST /api/v1/email/campaigns
 func (h *MarketingFeaturesHandler) CreateEmailCampaign(c *gin.Context) {
-	var req struct {
-		Name        string   `json:"name" binding:"required"`
-		Subject     string   `json:"subject" binding:"required"`
-		FromName    string   `json:"from_name"`
-		FromEmail   string   `json:"from_email"`
-		HTMLContent string   `json:"html_content"`
-		ListIDs     []string `json:"list_ids"`
-	}
+	var req service.EmailCampaignInput
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	campaign, err := h.emailService.CreateCampaign(c.Request.Context(), organizationID(c), req.Name, req.Subject, req.FromName, req.FromEmail, req.HTMLContent, req.ListIDs)
+	campaign, err := h.emailService.CreateCampaign(c.Request.Context(), organizationID(c), req)
 	if err != nil {
-		respondError(c, err, "Email list not found")
+		respondCampaignError(c, err, "Email list not found")
 		return
 	}
 
 	c.JSON(http.StatusCreated, campaign)
+}
+
+// GetEmailCampaign handles GET /api/v1/email/campaigns/:id
+func (h *MarketingFeaturesHandler) GetEmailCampaign(c *gin.Context) {
+	campaign, err := h.emailService.GetCampaign(c.Request.Context(), organizationID(c), c.Param("id"))
+	if err != nil {
+		respondError(c, err, "Campaign not found")
+		return
+	}
+	c.JSON(http.StatusOK, campaign)
+}
+
+// UpdateEmailCampaign handles PUT /api/v1/email/campaigns/:id
+func (h *MarketingFeaturesHandler) UpdateEmailCampaign(c *gin.Context) {
+	var req service.EmailCampaignInput
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	campaign, err := h.emailService.UpdateCampaign(c.Request.Context(), organizationID(c), c.Param("id"), req)
+	if err != nil {
+		respondCampaignError(c, err, "Campaign or email list not found")
+		return
+	}
+	c.JSON(http.StatusOK, campaign)
 }
 
 // GetEmailCampaigns handles GET /api/v1/email/campaigns
@@ -146,7 +205,7 @@ func (h *MarketingFeaturesHandler) GetEmailCampaigns(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"campaigns": campaigns, "total": total})
+	c.JSON(http.StatusOK, gin.H{"campaigns": campaigns, "total": total, "can_approve": c.GetBool("can_approve")})
 }
 
 // =====================================================
@@ -194,7 +253,7 @@ func (h *MarketingFeaturesHandler) ScheduleSocialPost(c *gin.Context) {
 	}
 
 	if err := h.socialService.SchedulePost(c.Request.Context(), organizationID(c), postID, req.AccountID, scheduledTime); err != nil {
-		respondError(c, err, "Post or account not found")
+		respondCampaignError(c, err, "Post or account not found")
 		return
 	}
 

@@ -19,78 +19,64 @@ func NewDashboardRepository(db *sql.DB) domain.DashboardRepository {
 	}
 }
 
-// GetOverview retrieves the dashboard overview for an organization
+// Both kinds of campaign, one row per type or channel. Only unified campaigns
+// record revenue, so for the others it is unknown, not zero.
+const campaignTotals = `
+	SELECT name, COUNT(*), COUNT(*) FILTER (WHERE status = 'active'), COALESCE(SUM(clicks), 0),
+	       COALESCE(SUM(conversions), 0), COALESCE(SUM(spent), 0), COALESCE(SUM(revenue), 0)
+	FROM (
+		SELECT type AS name, status, clicks, conversions, spent, NULL::numeric AS revenue
+		FROM campaigns WHERE organization_id = $1
+		UNION ALL
+		SELECT CASE WHEN channel IN ('seo', 'sms', 'tv') THEN upper(channel) ELSE initcap(replace(channel, '_', ' ')) END,
+		       status, clicks, conversions, spent, revenue
+		FROM unified_campaignes WHERE organization_id = $1
+	) c
+	GROUP BY name
+	ORDER BY 4 DESC, name`
+
+// GetOverview retrieves the dashboard overview for an organization. Every
+// figure comes from its campaigns; nothing is estimated.
 func (r *dashboardRepository) GetOverview(ctx context.Context, organizationID string) (*domain.Dashboard, error) {
-	// Get campaign statistics for organization
-	var totalCampaigns, activeCampaigns int64
-	var totalSpend, totalRevenue float64
+	rows, err := r.db.QueryContext(ctx, campaignTotals, organizationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
 
-	// Count total campaigns
-	err := r.db.QueryRowContext(ctx, 
-		"SELECT COUNT(*) FROM campaigns WHERE organization_id = $1", 
-		organizationID,
-	).Scan(&totalCampaigns)
-	if err != nil && err != sql.ErrNoRows {
+	d := &domain.Dashboard{TopChannels: []domain.ChannelPerformance{}, ByType: []domain.TypePerformance{}}
+	var clicks, conversions int64
+	for rows.Next() {
+		var t domain.TypePerformance
+		var total, active int64
+		var revenue float64
+		if err := rows.Scan(&t.Name, &total, &active, &t.Clicks, &t.Conversions, &t.Spend, &revenue); err != nil {
+			return nil, err
+		}
+		d.TotalCampaigns += total
+		d.ActiveCampaigns += active
+		d.TotalSpend += t.Spend
+		d.TotalRevenue += revenue
+		clicks += t.Clicks
+		conversions += t.Conversions
+		d.ByType = append(d.ByType, t)
+	}
+	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 
-	// Count active campaigns
-	err = r.db.QueryRowContext(ctx, 
-		"SELECT COUNT(*) FROM campaigns WHERE organization_id = $1 AND status = 'active'", 
-		organizationID,
-	).Scan(&activeCampaigns)
-	if err != nil && err != sql.ErrNoRows {
-		return nil, err
+	d.RevenueRecorded = d.TotalRevenue > 0
+	if d.RevenueRecorded && d.TotalSpend > 0 {
+		d.ROI = (d.TotalRevenue - d.TotalSpend) / d.TotalSpend * 100
 	}
-
-	// Get total spend
-	err = r.db.QueryRowContext(ctx, 
-		"SELECT COALESCE(SUM(spent), 0) FROM campaigns WHERE organization_id = $1", 
-		organizationID,
-	).Scan(&totalSpend)
-	if err != nil && err != sql.ErrNoRows {
-		return nil, err
+	if clicks > 0 {
+		d.ConversionRate = float64(conversions) / float64(clicks) * 100
+		for _, t := range d.ByType {
+			if t.Clicks > 0 {
+				share := float64(t.Clicks) / float64(clicks) * 100
+				d.TopChannels = append(d.TopChannels, domain.ChannelPerformance{Name: t.Name, Value: share})
+			}
+		}
 	}
-
-	// Calculate revenue (mock: 2.5x spend for demo)
-	totalRevenue = totalSpend * 2.5
-
-	// Calculate ROI
-	var roi float64
-	if totalSpend > 0 {
-		roi = ((totalRevenue - totalSpend) / totalSpend) * 100
-	}
-
-	// Get conversion rate
-	var totalClicks, totalConversions int64
-	err = r.db.QueryRowContext(ctx, 
-		"SELECT COALESCE(SUM(clicks), 0), COALESCE(SUM(conversions), 0) FROM campaigns WHERE organization_id = $1", 
-		organizationID,
-	).Scan(&totalClicks, &totalConversions)
-	if err != nil && err != sql.ErrNoRows {
-		return nil, err
-	}
-
-	var conversionRate float64
-	if totalClicks > 0 {
-		conversionRate = float64(totalConversions) / float64(totalClicks) * 100
-	}
-
-	// Top channels (mock data for now)
-	topChannels := []domain.ChannelPerformance{
-		{Name: "Google Ads", Value: 45},
-		{Name: "Facebook", Value: 30},
-		{Name: "Organic Search", Value: 15},
-		{Name: "Email", Value: 10},
-	}
-
-	return &domain.Dashboard{
-		TotalCampaigns:  totalCampaigns,
-		ActiveCampaigns: activeCampaigns,
-		TotalSpend:      totalSpend,
-		TotalRevenue:    totalRevenue,
-		ROI:             roi,
-		ConversionRate:  conversionRate,
-		TopChannels:     topChannels,
-	}, nil
+	return d, nil
 }

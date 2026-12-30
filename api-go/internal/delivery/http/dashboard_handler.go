@@ -30,8 +30,10 @@ func (h *DashboardHandler) GetOverview(c *gin.Context) {
 		"active_campaigns":  dashboard.ActiveCampaigns,
 		"total_spend":       dashboard.TotalSpend,
 		"total_revenue":     dashboard.TotalRevenue,
+		"revenue_recorded":  dashboard.RevenueRecorded,
 		"roi":               dashboard.ROI,
 		"conversion_rate":   dashboard.ConversionRate,
 		"top_channels":      dashboard.TopChannels,
+		"by_type":           dashboard.ByType,
 	})
 }

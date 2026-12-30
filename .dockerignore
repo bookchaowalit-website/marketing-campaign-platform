@@ -1,0 +1,13 @@
+# For the production images in docker/prod, which build from the repository root.
+.git
+**/node_modules
+**/.next
+**/__pycache__
+**/venv
+**/.venv
+**/.env
+**/.env.*
+**/*.env
+api-python/app/grpc_client
+e2e
+backups

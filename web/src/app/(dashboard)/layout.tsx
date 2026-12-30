@@ -102,6 +102,7 @@ export default function DashboardLayout({
             ml: { md: `${SIDEBAR_WIDTH}px` },
             boxShadow: 'none',
             bgcolor: 'background.paper',
+            color: 'text.primary',
             borderBottom: '1px solid',
             borderColor: 'divider',
           }}
@@ -135,6 +136,7 @@ export default function DashboardLayout({
         id="main-content"
         sx={{
           flexGrow: 1,
+          minWidth: 0, // a wide table scrolls inside its card instead of widening the page
           p: 3,
           minHeight: '100vh',
           bgcolor: 'grey.50',

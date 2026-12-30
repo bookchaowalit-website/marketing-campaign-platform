@@ -12,10 +12,12 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrow'
 import PauseIcon from '@mui/icons-material/Pause'
 import BarChartIcon from '@mui/icons-material/BarChart'
 import CloudIcon from '@mui/icons-material/Cloud'
+import SyncIcon from '@mui/icons-material/Sync'
 import { adsApi } from '@/lib/api-client'
 import { useToast } from '@/hooks/useToast'
 import { TabPanel } from '@/components/TabPanel'
 import { EmptyState } from '@/components/EmptyState'
+import { LoadError } from '@/components/LoadError'
 import { formatCurrency, formatNumber } from '@/lib/utils'
 
 const PLATFORM_OPTIONS = [
@@ -26,16 +28,7 @@ const PLATFORM_OPTIONS = [
   { value: 'twitter_ads', label: 'Twitter Ads' },
 ]
 
-const defaultPlatforms = [
-  { id: '1', name: 'Google Ads', status: 'connected', account_id: 'google-123' },
-  { id: '2', name: 'Facebook Ads', status: 'connected', account_id: 'fb-456' },
-]
-
-const defaultCampaigns = [
-  { id: '1', name: 'Google Search - Brand', platform: 'Google Ads', budget: 5000, spent: 3200, impressions: 150000, clicks: 4500, conversions: 180, ctr: 3.0, status: 'active' },
-  { id: '2', name: 'Facebook Retargeting', platform: 'Facebook Ads', budget: 3000, spent: 1800, impressions: 200000, clicks: 6000, conversions: 120, ctr: 3.0, status: 'active' },
-  { id: '3', name: 'TikTok Awareness', platform: 'TikTok Ads', budget: 2000, spent: 500, impressions: 500000, clicks: 15000, conversions: 50, ctr: 3.0, status: 'paused' },
-]
+const platformLabel = (code: string) => PLATFORM_OPTIONS.find((opt) => opt.value === code)?.label ?? code
 
 export default function PPCPage() {
   const queryClient = useQueryClient()
@@ -47,35 +40,26 @@ export default function PPCPage() {
   // Dialog states
   const [openPlatformDialog, setOpenPlatformDialog] = useState(false)
   const [openCampaignDialog, setOpenCampaignDialog] = useState(false)
-  const [platformForm, setPlatformForm] = useState({ platform: '', account_id: '', api_key: '' })
+  const [platformForm, setPlatformForm] = useState({ platform: '', account_id: '' })
   const [campaignForm, setCampaignForm] = useState({
-    name: '', platform: '', budget: '', targeting: '', start_date: '', end_date: '',
+    name: '', platform_id: '', budget: '', targeting: '', start_date: '', end_date: '',
   })
 
-  const { data: platformsData, isLoading: platformsLoading } = useQuery({
+  const { data: platformsData, isLoading: platformsLoading, isError: platformsFailed } = useQuery({
     queryKey: ['ads-platforms'],
-    queryFn: async () => {
-      try {
-        return await adsApi.getPlatforms()
-      } catch {
-        return { platforms: defaultPlatforms }
-      }
-    },
+    queryFn: () => adsApi.getPlatforms(),
   })
 
-  const { data: campaignsData, isLoading: campaignsLoading } = useQuery({
+  const { data: campaignsData, isLoading: campaignsLoading, isError: campaignsFailed } = useQuery({
     queryKey: ['ads-campaigns'],
-    queryFn: async () => {
-      try {
-        return await adsApi.getCampaigns()
-      } catch {
-        return { campaigns: defaultCampaigns }
-      }
-    },
+    queryFn: () => adsApi.getCampaigns(),
   })
 
-  const platforms = platformsData?.platforms || defaultPlatforms
-  const campaigns = campaignsData?.campaigns || defaultCampaigns
+  const platforms: any[] = platformsData?.platforms ?? []
+  const campaigns: any[] = (campaignsData?.campaigns ?? []).map((c: any) => ({
+    ...c,
+    platform: platformLabel(platforms.find((p) => p.id === c.platform_id)?.platform ?? '') || '–',
+  }))
 
   const connectPlatformMutation = useMutation({
     mutationFn: async (data: typeof platformForm) => {
@@ -84,7 +68,7 @@ export default function PPCPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['ads-platforms'] })
       setOpenPlatformDialog(false)
-      setPlatformForm({ platform: '', account_id: '', api_key: '' })
+      setPlatformForm({ platform: '', account_id: '' })
       toast.success('Platform connected successfully')
     },
     onError: () => toast.error('Failed to connect platform'),
@@ -92,12 +76,29 @@ export default function PPCPage() {
 
   const createCampaignMutation = useMutation({
     mutationFn: async (data: typeof campaignForm) => {
-      return adsApi.createCampaign({ ...data, budget: Number(data.budget) })
+      // The server wants targeting as an object and dates only when set.
+      let targeting: Record<string, unknown> | undefined
+      if (data.targeting.trim()) {
+        try {
+          const parsed = JSON.parse(data.targeting)
+          targeting = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : { description: data.targeting }
+        } catch {
+          targeting = { description: data.targeting }
+        }
+      }
+      return adsApi.createCampaign({
+        name: data.name,
+        platform_id: data.platform_id,
+        budget: Number(data.budget),
+        targeting,
+        start_date: data.start_date || undefined,
+        end_date: data.end_date || undefined,
+      })
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['ads-campaigns'] })
       setOpenCampaignDialog(false)
-      setCampaignForm({ name: '', platform: '', budget: '', targeting: '', start_date: '', end_date: '' })
+      setCampaignForm({ name: '', platform_id: '', budget: '', targeting: '', start_date: '', end_date: '' })
       toast.success('Campaign created successfully')
     },
     onError: () => toast.error('Failed to create campaign'),
@@ -119,6 +120,15 @@ export default function PPCPage() {
       toast.success('Campaign activated')
     },
     onError: () => toast.error('Failed to activate campaign'),
+  })
+
+  const syncMutation = useMutation({
+    mutationFn: async (id: string) => adsApi.syncCampaign(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['ads-campaigns'] })
+      toast.success('Campaign sync started')
+    },
+    onError: () => toast.error('Failed to sync campaign'),
   })
 
   const getStatusColor = (status: string): 'success' | 'warning' | 'default' | 'info' => {
@@ -197,7 +207,8 @@ export default function PPCPage() {
                 Connect Platform
               </Button>
             </Box>
-            {platformsLoading ? <Skeleton height={200} /> : (
+            {platformsFailed && <LoadError what="ad platforms" />}
+            {platformsLoading ? <Skeleton height={200} /> : platformsFailed ? null : (
               <Box sx={{ overflowX: 'auto' }}>
                 <TableContainer>
                   <Table>
@@ -206,13 +217,12 @@ export default function PPCPage() {
                         <TableCell>Platform</TableCell>
                         <TableCell>Account ID</TableCell>
                         <TableCell>Status</TableCell>
-                        <TableCell>Actions</TableCell>
                       </TableRow>
                     </TableHead>
                     <TableBody>
                       {platforms.length === 0 ? (
                         <TableRow>
-                          <TableCell colSpan={4} align="center">
+                          <TableCell colSpan={3} align="center">
                             <EmptyState icon={CloudIcon} title="No platforms connected" description="Connect your first ad platform to start managing PPC campaigns." actionLabel="Connect Platform" onAction={() => setOpenPlatformDialog(true)} />
                           </TableCell>
                         </TableRow>
@@ -220,14 +230,11 @@ export default function PPCPage() {
                         platforms.map((platform: any) => (
                           <TableRow key={platform.id} hover>
                             <TableCell>
-                              <Chip label={platform.name} size="small" color={getPlatformColor(platform.name)} />
+                              <Chip label={platformLabel(platform.platform)} size="small" color={getPlatformColor(platformLabel(platform.platform))} />
                             </TableCell>
                             <TableCell>{platform.account_id || '-'}</TableCell>
                             <TableCell>
                               <Chip label={platform.status} size="small" color={platform.status === 'connected' ? 'success' : 'default'} />
-                            </TableCell>
-                            <TableCell>
-                              <Button size="small" startIcon={<CloudIcon />} onClick={() => toast.info(`Syncing ${platform.name}...`)}>Sync</Button>
                             </TableCell>
                           </TableRow>
                         ))
@@ -245,7 +252,8 @@ export default function PPCPage() {
       <TabPanel value={tabValue} index={1}>
         <Card>
           <CardContent>
-            {campaignsLoading ? <Skeleton height={300} /> : (
+            {campaignsFailed && <LoadError what="ad campaigns" />}
+            {campaignsLoading ? <Skeleton height={300} /> : campaignsFailed ? null : (
               <Box sx={{ overflowX: 'auto' }}>
                 <TableContainer>
                   <Table>
@@ -296,7 +304,7 @@ export default function PPCPage() {
                             <TableCell>{formatNumber(campaign.impressions)}</TableCell>
                             <TableCell>{formatNumber(campaign.clicks)}</TableCell>
                             <TableCell>{campaign.conversions}</TableCell>
-                            <TableCell>{campaign.ctr?.toFixed(2)}%</TableCell>
+                            <TableCell>{Number(campaign.ctr ?? 0).toFixed(2)}%</TableCell>
                             <TableCell>
                               <Chip label={campaign.status} size="small" color={getStatusColor(campaign.status)} />
                             </TableCell>
@@ -310,8 +318,8 @@ export default function PPCPage() {
                                   <PlayArrowIcon fontSize="small" />
                                 </IconButton>
                               )}
-                              <IconButton size="small" title="View Performance" aria-label="View performance">
-                                <BarChartIcon fontSize="small" />
+                              <IconButton size="small" onClick={() => syncMutation.mutate(campaign.id)} title="Sync" aria-label="Sync campaign">
+                                <SyncIcon fontSize="small" />
                               </IconButton>
                             </TableCell>
                           </TableRow>
@@ -348,19 +356,12 @@ export default function PPCPage() {
               value={platformForm.account_id}
               onChange={(e) => setPlatformForm({ ...platformForm, account_id: e.target.value })}
             />
-            <TextField
-              label="API Key / Token"
-              fullWidth
-              type="password"
-              value={platformForm.api_key}
-              onChange={(e) => setPlatformForm({ ...platformForm, api_key: e.target.value })}
-            />
           </Box>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpenPlatformDialog(false)}>Cancel</Button>
           <Button variant="contained" onClick={() => connectPlatformMutation.mutate(platformForm)}
-            disabled={connectPlatformMutation.isPending}>
+            disabled={connectPlatformMutation.isPending || !platformForm.platform || !platformForm.account_id.trim()}>
             {connectPlatformMutation.isPending ? 'Connecting...' : 'Connect'}
           </Button>
         </DialogActions>
@@ -379,14 +380,16 @@ export default function PPCPage() {
               onChange={(e) => setCampaignForm({ ...campaignForm, name: e.target.value })}
             />
             <TextField
-              label="Platform"
+              label="Connected platform"
               fullWidth
               select
-              value={campaignForm.platform}
-              onChange={(e) => setCampaignForm({ ...campaignForm, platform: e.target.value })}
+              required
+              value={campaignForm.platform_id}
+              onChange={(e) => setCampaignForm({ ...campaignForm, platform_id: e.target.value })}
+              helperText={platforms.length === 0 ? 'Connect an ad platform first.' : undefined}
             >
-              {PLATFORM_OPTIONS.map((opt) => (
-                <MenuItem key={opt.value} value={opt.value}>{opt.label}</MenuItem>
+              {platforms.map((p) => (
+                <MenuItem key={p.id} value={p.id}>{platformLabel(p.platform)} ({p.account_id})</MenuItem>
               ))}
             </TextField>
             <TextField
@@ -432,7 +435,7 @@ export default function PPCPage() {
         <DialogActions>
           <Button onClick={() => setOpenCampaignDialog(false)}>Cancel</Button>
           <Button variant="contained" onClick={() => createCampaignMutation.mutate(campaignForm)}
-            disabled={createCampaignMutation.isPending || !campaignForm.name.trim() || !campaignForm.budget || Number(campaignForm.budget) <= 0}>
+            disabled={createCampaignMutation.isPending || !campaignForm.name.trim() || !campaignForm.platform_id || !campaignForm.budget || Number(campaignForm.budget) <= 0}>
             {createCampaignMutation.isPending ? 'Creating...' : 'Create Campaign'}
           </Button>
         </DialogActions>

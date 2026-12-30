@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -61,6 +62,8 @@ type Claims struct {
 	UserID string `json:"user_id"`
 	Email  string `json:"email"`
 	Role   string `json:"role"`
+	// Version is the user's TokenVersion when the token was made.
+	Version int `json:"ver,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -170,10 +173,21 @@ func (s *AuthService) ValidateToken(tokenString string) (*Claims, error) {
 }
 
 // ResolveOrganization returns the organization that a signed-in user's requests
-// are limited to. It is looked up on every request, so removing a membership
-// takes effect at once and not when the token expires.
-func (s *AuthService) ResolveOrganization(ctx context.Context, userID string) (string, error) {
-	return s.userRepo.GetOrganizationID(ctx, userID)
+// are limited to. It is looked up on every request, so removing a membership,
+// switching an account off or changing a password takes effect at once and not
+// when the token expires. The last two answer ErrTokenRevoked.
+func (s *AuthService) ResolveOrganization(ctx context.Context, claims *Claims) (string, error) {
+	user, err := s.userRepo.GetByID(claims.UserID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrTokenRevoked
+	}
+	if err != nil {
+		return "", err
+	}
+	if !user.IsActive || user.TokenVersion != claims.Version {
+		return "", ErrTokenRevoked
+	}
+	return s.userRepo.GetOrganizationID(ctx, claims.UserID)
 }
 
 // GetUserByID retrieves a user by ID
@@ -187,9 +201,10 @@ func (s *AuthService) GetUserByID(ctx context.Context, id string) (*domain.User,
 
 func (s *AuthService) generateToken(user *domain.User) (string, error) {
 	claims := &Claims{
-		UserID: user.ID,
-		Email:  user.Email,
-		Role:   user.Role,
+		UserID:  user.ID,
+		Email:   user.Email,
+		Role:    user.Role,
+		Version: user.TokenVersion,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(24 * time.Hour)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
@@ -209,23 +224,25 @@ func (s *AuthService) generateTokens(user *domain.User) (string, string, error) 
 		return "", "", err
 	}
 
-	// Generate refresh token
-	refreshToken := uuid.New().String()
-	tokenHash := sha256.Sum256([]byte(refreshToken))
-	tokenHashStr := hex.EncodeToString(tokenHash[:])
-
-	refresh := &domain.RefreshToken{
-		ID:        uuid.New().String(),
-		UserID:    user.ID,
-		TokenHash: tokenHashStr,
-		ExpiresAt: time.Now().Add(7 * 24 * time.Hour), // 7 days
-	}
+	refreshToken, refresh := newRefresh(user.ID)
 
 	if err := s.refreshRepo.Create(refresh); err != nil {
 		return "", "", err
 	}
 
 	return accessToken, refreshToken, nil
+}
+
+// newRefresh makes a refresh token and the record that is stored for it.
+func newRefresh(userID string) (string, *domain.RefreshToken) {
+	token := uuid.New().String()
+	hash := sha256.Sum256([]byte(token))
+	return token, &domain.RefreshToken{
+		ID:        uuid.New().String(),
+		UserID:    userID,
+		TokenHash: hex.EncodeToString(hash[:]),
+		ExpiresAt: time.Now().Add(7 * 24 * time.Hour), // 7 days
+	}
 }
 
 // RefreshToken generates a new access token using a valid refresh token
@@ -245,19 +262,17 @@ func (s *AuthService) RefreshToken(ctx context.Context, refreshToken string) (*R
 		return nil, ErrTokenRevoked
 	}
 
-	// Get user
-	user, err := s.userRepo.GetByID(storedToken.UserID)
-	if err != nil {
-		return nil, ErrUserNotFound
+	// Spend this token and store its successor in one step: of two uses at the same
+	// time one wins, and a new password set meanwhile is not overtaken.
+	newRefreshToken, next := newRefresh(storedToken.UserID)
+	user, err := s.refreshRepo.Rotate(tokenHashStr, next)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrTokenRevoked
 	}
-
-	// Revoke old refresh token
-	if err := s.refreshRepo.Revoke(tokenHashStr); err != nil {
+	if err != nil {
 		return nil, err
 	}
-
-	// Generate new tokens
-	accessToken, newRefreshToken, err := s.generateTokens(user)
+	accessToken, err := s.generateToken(user)
 	if err != nil {
 		return nil, err
 	}
@@ -271,6 +286,9 @@ func (s *AuthService) RefreshToken(ctx context.Context, refreshToken string) (*R
 
 // Logout blacklists the access token and revokes the refresh token
 func (s *AuthService) Logout(ctx context.Context, accessToken, refreshToken string) error {
+	// Each is tried even when the other could not be saved.
+	var notSaved error
+
 	// Blacklist access token
 	if accessToken != "" {
 		accessTokenHash := sha256.Sum256([]byte(accessToken))
@@ -284,7 +302,7 @@ func (s *AuthService) Logout(ctx context.Context, accessToken, refreshToken stri
 				TokenHash: accessTokenHashStr,
 				ExpiresAt: time.Unix(claims.ExpiresAt.Unix(), 0),
 			}
-			s.refreshRepo.Blacklist(blacklist)
+			notSaved = s.refreshRepo.Blacklist(blacklist)
 		}
 	}
 
@@ -292,10 +310,10 @@ func (s *AuthService) Logout(ctx context.Context, accessToken, refreshToken stri
 	if refreshToken != "" {
 		refreshTokenHash := sha256.Sum256([]byte(refreshToken))
 		refreshTokenHashStr := hex.EncodeToString(refreshTokenHash[:])
-		s.refreshRepo.Revoke(refreshTokenHashStr)
+		notSaved = errors.Join(notSaved, s.refreshRepo.Revoke(refreshTokenHashStr))
 	}
 
-	return nil
+	return notSaved
 }
 
 // IsTokenBlacklisted checks if a token is in the blacklist
@@ -353,7 +371,42 @@ func (s *AuthService) ResetPassword(ctx context.Context, token, newPassword stri
 	}
 
 	// Mark reset token as used
-	return s.passwordResetRepo.MarkAsUsed(token)
+	if err := s.passwordResetRepo.MarkAsUsed(token); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ChangePassword sets a new password for someone who knows the current one. It
+// ends every session, and answers with a new one for the caller.
+func (s *AuthService) ChangePassword(ctx context.Context, userID, current, next string) (*AuthResponse, error) {
+	user, err := s.userRepo.GetByID(userID)
+	if err != nil {
+		return nil, ErrUserNotFound
+	}
+	user, err = s.userRepo.GetByEmail(user.Email) // the lookup that reads the password hash
+	if err != nil {
+		return nil, ErrUserNotFound
+	}
+	if bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(current)) != nil {
+		return nil, ErrInvalidCredentials
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(next), bcrypt.DefaultCost)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.userRepo.ResetPassword(userID, string(hash)); err != nil {
+		return nil, err
+	}
+	return s.Login(ctx, user.Email, next)
+}
+
+// UpdateProfile changes what users may change about themselves: their name.
+func (s *AuthService) UpdateProfile(ctx context.Context, userID, fullName string) (*domain.User, error) {
+	if err := s.userRepo.UpdateName(userID, fullName); err != nil {
+		return nil, err
+	}
+	return s.GetUserByID(ctx, userID)
 }
 
 // SendVerificationEmail generates and sends email verification token

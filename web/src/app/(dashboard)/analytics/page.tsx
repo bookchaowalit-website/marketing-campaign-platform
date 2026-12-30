@@ -1,90 +1,61 @@
 'use client'
 
 import { useQuery } from '@tanstack/react-query'
-import { Box, Card, CardContent, Typography, Grid, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Skeleton, LinearProgress, Button } from '@mui/material'
+import { Box, Card, CardContent, Typography, Grid, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Skeleton, LinearProgress, Button } from '@mui/material'
 import DownloadIcon from '@mui/icons-material/Download'
+import BarChartIcon from '@mui/icons-material/BarChart'
 import { analyticsApi } from '@/lib/api-client'
 import { exportToCSV } from '@/lib/export'
-import { formatNumber } from '@/lib/utils'
-
-interface AnalyticsSummary {
-  total_visitors: number
-  total_sessions: number
-  bounce_rate: number
-  avg_session_duration: string
-}
-
-interface ChannelData {
-  name: string
-  visitors: number
-  conversions: number
-  rate: number
-}
-
-const defaultChannels: ChannelData[] = [
-  { name: 'Organic Search', visitors: 85000, conversions: 2550, rate: 3.0 },
-  { name: 'Paid Search', visitors: 62000, conversions: 2480, rate: 4.0 },
-  { name: 'Social Media', visitors: 45000, conversions: 900, rate: 2.0 },
-  { name: 'Email', visitors: 28000, conversions: 1400, rate: 5.0 },
-  { name: 'Direct', visitors: 38000, conversions: 760, rate: 2.0 },
-  { name: 'Referral', visitors: 26592, conversions: 532, rate: 2.0 },
-]
-
-const defaultFunnel = [
-  { stage: 'Visitors', count: 284592, percent: 100 },
-  { stage: 'Product Views', count: 142296, percent: 50 },
-  { stage: 'Add to Cart', count: 42689, percent: 15 },
-  { stage: 'Checkout', count: 21344, percent: 7.5 },
-  { stage: 'Purchase', count: 8538, percent: 3 },
-]
+import { formatCurrency, formatNumber } from '@/lib/utils'
+import { LoadError } from '@/components/LoadError'
+import { EmptyState } from '@/components/EmptyState'
 
 export default function AnalyticsPage() {
-  const { data: summary, isLoading: summaryLoading } = useQuery<AnalyticsSummary>({
+  const { data: summary, isLoading: summaryLoading, isError: summaryFailed } = useQuery({
     queryKey: ['analytics-summary'],
-    queryFn: async () => {
-      return analyticsApi.getSummary()
-    },
-    initialData: { total_visitors: 284592, total_sessions: 425890, bounce_rate: 42.5, avg_session_duration: '4m 5s' },
+    queryFn: () => analyticsApi.getSummary(),
   })
 
-  const { data: channels, isLoading: channelsLoading } = useQuery<ChannelData[]>({
+  const { data: channelsData, isLoading: channelsLoading, isError: channelsFailed } = useQuery({
     queryKey: ['analytics-channels'],
-    queryFn: async () => {
-      return analyticsApi.getChannels()
-    },
-    initialData: defaultChannels,
+    queryFn: () => analyticsApi.getChannels(),
   })
 
-  const { data: funnel, isLoading: funnelLoading } = useQuery({
+  const { data: funnelData, isLoading: funnelLoading, isError: funnelFailed } = useQuery({
     queryKey: ['analytics-funnel'],
-    queryFn: async () => {
-      return analyticsApi.getConversionFunnel()
-    },
-    initialData: defaultFunnel,
+    queryFn: () => analyticsApi.getConversionFunnel(),
   })
+
+  const channels = channelsData ?? []
+  const funnel = funnelData ?? []
 
   const stats = [
-    { label: 'Total Visitors', value: formatNumber(summary?.total_visitors || 0), color: 'primary.main' },
-    { label: 'Total Sessions', value: formatNumber(summary?.total_sessions || 0), color: 'secondary.main' },
-    { label: 'Bounce Rate', value: `${summary?.bounce_rate || 0}%`, color: 'error.main' },
-    { label: 'Avg. Session', value: summary?.avg_session_duration || '0m 0s', color: 'success.main' },
+    { label: 'Impressions', value: formatNumber(summary?.impressions ?? 0), color: 'primary.main' },
+    { label: 'Clicks', value: formatNumber(summary?.clicks ?? 0), color: 'secondary.main' },
+    { label: 'Click Rate', value: `${(summary?.click_rate ?? 0).toFixed(2)}%`, color: 'info.main' },
+    { label: 'Conversions', value: formatNumber(summary?.conversions ?? 0), color: 'success.main' },
+    { label: 'Conversion Rate', value: `${(summary?.conversion_rate ?? 0).toFixed(2)}%`, color: 'warning.main' },
+    { label: 'Spend', value: formatCurrency(summary?.spend ?? 0), color: 'error.main' },
   ]
 
-  const totalVisitors = channels?.reduce((sum, c) => sum + c.visitors, 0) || 284592
+  const totalClicks = channels.reduce((sum, c) => sum + c.clicks, 0)
+  const share = (clicks: number) => (totalClicks > 0 ? (clicks / totalClicks) * 100 : 0)
 
   const handleExportChannels = () => {
-    const data = (channels || defaultChannels).map(c => ({
+    const data = channels.map(c => ({
       channel: c.name,
-      visitors: c.visitors,
+      impressions: c.impressions,
+      clicks: c.clicks,
       conversions: c.conversions,
+      spend: c.spend,
       conversion_rate: `${c.rate}%`,
-      share: `${((c.visitors / totalVisitors) * 100).toFixed(1)}%`,
+      share: `${share(c.clicks).toFixed(1)}%`,
     }))
     exportToCSV(data, 'analytics_channels')
   }
 
   const handleExportFunnel = () => {
-    const data = (funnel || defaultFunnel).map((f: { stage: string; count: number; percent: number }) => ({
+    const data = funnel.map(f => ({
       stage: f.stage,
       count: f.count,
       percentage: `${f.percent}%`,
@@ -103,6 +74,7 @@ export default function AnalyticsPage() {
             variant="outlined"
             startIcon={<DownloadIcon />}
             onClick={handleExportChannels}
+            disabled={channels.length === 0}
           >
             Export Channels
           </Button>
@@ -110,44 +82,52 @@ export default function AnalyticsPage() {
             variant="outlined"
             startIcon={<DownloadIcon />}
             onClick={handleExportFunnel}
+            disabled={funnel.length === 0}
           >
             Export Funnel
           </Button>
         </Box>
       </Box>
 
+      {summaryFailed && <LoadError what="the analytics summary" />}
+
       {/* Stats Grid */}
-      <Grid container spacing={3} sx={{ mb: 4 }}>
-        {stats.map((stat, i) => (
-          <Grid item xs={12} sm={6} md={3} key={i}>
-            <Card>
-              <CardContent>
-                {summaryLoading ? (
-                  <Skeleton height={60} />
-                ) : (
-                  <>
-                    <Typography variant="body2" color="text.secondary" gutterBottom>
-                      {stat.label}
-                    </Typography>
-                    <Typography variant="h4" fontWeight="bold" sx={{ color: stat.color }}>
-                      {stat.value}
-                    </Typography>
-                  </>
-                )}
-              </CardContent>
-            </Card>
-          </Grid>
-        ))}
-      </Grid>
+      {!summaryFailed && (
+        <Grid container spacing={3} sx={{ mb: 4 }}>
+          {stats.map((stat, i) => (
+            <Grid item xs={12} sm={6} md={2} key={i}>
+              <Card>
+                <CardContent>
+                  {summaryLoading ? (
+                    <Skeleton height={60} />
+                  ) : (
+                    <>
+                      <Typography variant="body2" color="text.secondary" gutterBottom>
+                        {stat.label}
+                      </Typography>
+                      <Typography variant="h5" fontWeight="bold" sx={{ color: stat.color }}>
+                        {stat.value}
+                      </Typography>
+                    </>
+                  )}
+                </CardContent>
+              </Card>
+            </Grid>
+          ))}
+        </Grid>
+      )}
 
       {/* Traffic by Channel */}
       <Card sx={{ mb: 4 }}>
         <CardContent>
           <Typography variant="h6" fontWeight="bold" sx={{ mb: 2 }}>
-            Traffic by Channel
+            Performance by Channel
           </Typography>
+          {channelsFailed && <LoadError what="channels" />}
           {channelsLoading ? (
             <Skeleton height={200} />
+          ) : channelsFailed ? null : channels.length === 0 ? (
+            <EmptyState icon={BarChartIcon} title="No channel data yet" description="Channels appear once campaigns record results." />
           ) : (
             <Box sx={{ overflowX: 'auto' }}>
               <TableContainer>
@@ -155,30 +135,34 @@ export default function AnalyticsPage() {
                   <TableHead>
                     <TableRow>
                       <TableCell>Channel</TableCell>
-                      <TableCell>Visitors</TableCell>
+                      <TableCell>Impressions</TableCell>
+                      <TableCell>Clicks</TableCell>
                       <TableCell>Conversions</TableCell>
+                      <TableCell>Spend</TableCell>
                       <TableCell>Conv. Rate</TableCell>
-                      <TableCell>Share</TableCell>
+                      <TableCell>Share of clicks</TableCell>
                     </TableRow>
                   </TableHead>
                   <TableBody>
-                    {(channels || defaultChannels).map((channel, i) => (
+                    {channels.map((channel, i) => (
                       <TableRow key={i}>
                         <TableCell>
                           <Typography fontWeight="medium">{channel.name}</Typography>
                         </TableCell>
-                        <TableCell>{formatNumber(channel.visitors)}</TableCell>
+                        <TableCell>{formatNumber(channel.impressions)}</TableCell>
+                        <TableCell>{formatNumber(channel.clicks)}</TableCell>
                         <TableCell>{formatNumber(channel.conversions)}</TableCell>
+                        <TableCell>{formatCurrency(channel.spend)}</TableCell>
                         <TableCell>{channel.rate}%</TableCell>
                         <TableCell>
                           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                             <LinearProgress
                               variant="determinate"
-                              value={(channel.visitors / totalVisitors) * 100}
+                              value={share(channel.clicks)}
                               sx={{ width: 80, height: 8, borderRadius: 4 }}
                             />
                             <Typography variant="body2">
-                              {((channel.visitors / totalVisitors) * 100).toFixed(1)}%
+                              {share(channel.clicks).toFixed(1)}%
                             </Typography>
                           </Box>
                         </TableCell>
@@ -198,11 +182,14 @@ export default function AnalyticsPage() {
           <Typography variant="h6" fontWeight="bold" sx={{ mb: 2 }}>
             Conversion Funnel
           </Typography>
+          {funnelFailed && <LoadError what="the conversion funnel" />}
           {funnelLoading ? (
             <Skeleton height={200} />
+          ) : funnelFailed ? null : funnel.length === 0 ? (
+            <EmptyState icon={BarChartIcon} title="No funnel data yet" description="The funnel appears once campaigns record impressions and clicks." />
           ) : (
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-              {(funnel || defaultFunnel).map((step: { stage: string; count: number; percent: number }, i: number) => (
+              {funnel.map((step, i) => (
                 <Box key={i} sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
                   <Typography sx={{ width: 120, fontWeight: 'medium' }}>{step.stage}</Typography>
                   <Box sx={{ flex: 1 }}>

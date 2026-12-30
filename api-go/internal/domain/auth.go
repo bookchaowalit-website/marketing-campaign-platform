@@ -26,6 +26,9 @@ type RefreshTokenRepository interface {
 	Create(token *RefreshToken) error
 	GetByTokenHash(tokenHash string) (*RefreshToken, error)
 	Revoke(tokenHash string) error
+	// Rotate spends a live token of next.UserID and stores next, in one step. It
+	// answers sql.ErrNoRows when the token is spent or the account is switched off.
+	Rotate(tokenHash string, next *RefreshToken) (*User, error)
 	IsBlacklisted(tokenHash string) (bool, error)
 	Blacklist(token *TokenBlacklist) error
 	DeleteExpired() error

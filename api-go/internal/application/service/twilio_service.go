@@ -81,7 +81,7 @@ func (c *TwilioClient) SendMessage(to, message string) (messageSID string, cost 
 	// Create request
 	req, err := http.NewRequest("POST", u, strings.NewReader(formData.Encode()))
 	if err != nil {
-		return "", 0, fmt.Errorf("failed to create request: %w", err)
+		return "", 0, notSent(fmt.Errorf("failed to create request: %w", err))
 	}
 
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -102,11 +102,15 @@ func (c *TwilioClient) SendMessage(to, message string) (messageSID string, cost 
 
 	// Check for error status
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		failure := fmt.Errorf("twilio HTTP error %d: %s", resp.StatusCode, string(body))
 		var twilioErr TwilioErrorResponse
 		if err := json.Unmarshal(body, &twilioErr); err == nil {
-			return "", 0, fmt.Errorf("twilio error %d: %s", twilioErr.Code, twilioErr.Message)
+			failure = fmt.Errorf("twilio error %d: %s", twilioErr.Code, twilioErr.Message)
 		}
-		return "", 0, fmt.Errorf("twilio HTTP error %d: %s", resp.StatusCode, string(body))
+		if refusal(resp.StatusCode) {
+			return "", 0, notSent(failure)
+		}
+		return "", 0, failure
 	}
 
 	// Parse successful response

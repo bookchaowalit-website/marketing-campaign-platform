@@ -5,11 +5,20 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
+import uuid
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from unittest import mock
 
+import jwt
 import psycopg2
 import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import sessionmaker
 
 os.environ["JWT_SECRET"] = secrets.token_hex(32)  # before any test module imports the settings
 
@@ -64,3 +73,90 @@ def postgres():
             run("pg_ctl", "-D", data, "-m", "immediate", "-w", "stop")
     finally:
         shutil.rmtree(directory, ignore_errors=True)
+
+
+@pytest.fixture(scope="session")
+def app():
+    # The protobuf modules are generated in the Docker build and are not in git.
+    names = ["campaign_pb2", "analytics_pb2", "competitor_pb2", "campaign_pb2_grpc", "analytics_pb2_grpc"]
+    package = ModuleType("app.grpc_client")
+    package.__path__ = []
+    stubs = {"app.grpc_client": package}
+    for name in names:
+        stubs[f"app.grpc_client.{name}"] = mock.MagicMock()
+        setattr(package, name, stubs[f"app.grpc_client.{name}"])
+    with mock.patch.dict(sys.modules, stubs):
+        from app.main import create_app
+
+        yield create_app()
+
+
+@pytest.fixture(scope="session")
+def engine(postgres):
+    engine = create_engine(postgres)
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture
+def client(app, engine):
+    session = sessionmaker(bind=engine)
+
+    def database():
+        db = session()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    from app.core.database import get_db
+
+    app.dependency_overrides[get_db] = database
+    with TestClient(app, raise_server_exceptions=False) as client:
+        yield client
+    app.dependency_overrides.clear()
+
+
+def bearer(user_id):
+    from app.core.config import settings  # after JWT_SECRET is set
+
+    claims = {"user_id": str(user_id), "role": "admin", "exp": int(time.time()) + 600}
+    return {"Authorization": "Bearer " + jwt.encode(claims, settings.JWT_SECRET, algorithm="HS256")}
+
+
+def new_user(connection, name):
+    user = uuid.uuid4()
+    connection.execute(
+        text("INSERT INTO users (id, email, password_hash, full_name, role) VALUES (:id, :email, :hash, :name, 'admin')"),
+        {"id": str(user), "email": f"{name}@example.test", "hash": uuid.uuid4().hex, "name": name},
+    )
+    return user
+
+
+@pytest.fixture
+def tenant(engine):
+    def create(name):
+        marker = f"{name}-{uuid.uuid4().hex[:8]}"
+        organization, competitor = uuid.uuid4(), uuid.uuid4()
+        with engine.begin() as connection:
+            user = new_user(connection, marker)
+            connection.execute(
+                text("INSERT INTO organizations (id, name, slug) VALUES (:id, :name, :name)"),
+                {"id": str(organization), "name": marker},
+            )
+            connection.execute(
+                text("INSERT INTO organization_members (organization_id, user_id, role) VALUES (:org, :user, 'owner')"),
+                {"org": str(organization), "user": str(user)},
+            )
+            values = {"id": str(competitor), "name": marker, "domain": marker + ".example"}
+            columns, holders = "id, competitor_name, domain, last_analyzed", ":id, :name, :domain, NOW()"
+            # Without the column, before migration 017, the rows have no owner at all.
+            if connection.execute(
+                text("SELECT 1 FROM information_schema.columns WHERE table_name = 'competitors' AND column_name = 'organization_id'")
+            ).scalar():
+                values["org"] = str(organization)
+                columns, holders = columns + ", organization_id", holders + ", :org"
+            connection.execute(text(f"INSERT INTO competitors ({columns}) VALUES ({holders})"), values)
+        return SimpleNamespace(marker=marker, organization=organization, competitor=competitor, headers=bearer(user))
+
+    return create

@@ -47,7 +47,7 @@ Sources: `web/src/instrumentation.ts`, `web/src/instrumentation-client.ts`, `web
 | `/health` (Go, Python) | process ตอบได้ | ไม่ตรวจ DB; ไม่มี monitor |
 | Logs | Gin access log, startup log, uvicorn | stdout เท่านั้น ไม่มี structured log หรือ log drain (`LOG_LEVEL` ใน compose ไม่มีโค้ดอ่าน) |
 | Business KPIs (KPI-O-01, L-01, L-02) | SQL บน `campaigns`, `users` | blocked by deployment (KPI-PLAN) |
-| Analytics endpoints (`/api/v1/analytics/*`) | — | คืนค่า `random` ไม่ใช่ข้อมูลจริง: อย่าใช้เป็น metric |
+| Analytics endpoints (`/api/v1/analytics/*`) | — | ผลรวมของ `campaigns` และ `unified_campaignes` ของ org ผู้เรียก (ไม่มีค่าสุ่มแล้วตั้งแต่ 2026-12) |
 | Product analytics (PostHog ฯลฯ) | — | ไม่มีในโค้ด |
 
 ## Open questions

@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 
+	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
 	"github.com/sendgrid/sendgrid-go"
 	"github.com/sendgrid/sendgrid-go/helpers/mail"
 )
@@ -75,25 +76,36 @@ func (s *SendGridEmailService) SendWelcomeEmail(to, name string) error {
 	return s.sendEmail(to, subject, htmlContent)
 }
 
-// SendEmail sends a marketing email with custom subject and content
-func (s *SendGridEmailService) SendEmail(to, name, subject, htmlContent, textContent string) error {
-	from := mail.NewEmail(s.fromName, s.fromEmail)
-	toEmail := mail.NewEmail(name, to)
-
-	message := mail.NewSingleEmail(from, subject, toEmail, textContent, htmlContent)
-	client := sendgrid.NewSendClient(s.apiKey)
-	response, err := client.Send(message)
+// SendCampaignMail sends one marketing mail.
+func (s *SendGridEmailService) SendCampaignMail(m domain.CampaignMail) error {
+	message, err := s.campaignMessage(m)
+	if err != nil {
+		return notSent(err)
+	}
+	response, err := sendgrid.NewSendClient(s.apiKey).Send(message)
 	if err != nil {
 		return fmt.Errorf("failed to send marketing email: %w", err)
 	}
-
 	if response.StatusCode >= 400 {
-		log.Printf("SendGrid marketing email error: Status=%d, Body=%s", response.StatusCode, response.Body)
-		return fmt.Errorf("sendgrid returned status %d: %s", response.StatusCode, response.Body)
+		err := fmt.Errorf("sendgrid returned status %d: %s", response.StatusCode, response.Body)
+		if refusal(response.StatusCode) {
+			return notSent(err)
+		}
+		return err
 	}
-
-	log.Printf("Marketing email sent to %s: %s", to, subject)
 	return nil
+}
+
+func (s *SendGridEmailService) campaignMessage(m domain.CampaignMail) (*mail.SGMailV3, error) {
+	headers, err := m.Headers()
+	if err != nil {
+		return nil, err
+	}
+	message := mail.NewSingleEmail(mail.NewEmail(s.fromName, s.fromEmail), m.Subject, mail.NewEmail(m.Name, m.To), m.Text, m.HTML)
+	for _, header := range headers {
+		message.SetHeader(header.Name, header.Value)
+	}
+	return message, nil
 }
 
 // HTML Templates

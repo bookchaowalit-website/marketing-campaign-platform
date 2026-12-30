@@ -1,12 +1,16 @@
 'use client'
 
-import { useQuery } from '@tanstack/react-query'
-import { Box, Card, CardContent, Typography, Grid, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Chip, Skeleton, LinearProgress, Button, IconButton } from '@mui/material'
+import { useState } from 'react'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { Box, Card, CardContent, Typography, Grid, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Chip, Skeleton, LinearProgress, Button, Dialog, DialogTitle, DialogContent, DialogActions, TextField, MenuItem } from '@mui/material'
 import PlayArrowIcon from '@mui/icons-material/PlayArrow'
 import StopIcon from '@mui/icons-material/Stop'
-import AnalyticsIcon from '@mui/icons-material/Analytics'
+import ScienceIcon from '@mui/icons-material/Science'
 import { abTestApi } from '@/lib/api-client'
 import { formatNumber } from '@/lib/utils'
+import { useToast } from '@/hooks/useToast'
+import { LoadError } from '@/components/LoadError'
+import { EmptyState } from '@/components/EmptyState'
 
 interface ABTest {
   id: string
@@ -20,24 +24,49 @@ interface ABTest {
   start_date: string
 }
 
-const defaultTests: ABTest[] = [
-  { id: '1', name: 'Homepage CTA Button', variant: 'A', status: 'running', visitors: 5000, conversions: 250, conversion_rate: 5.0, confidence: 85, start_date: '2024-01-01' },
-  { id: '2', name: 'Homepage CTA Button', variant: 'B', status: 'running', visitors: 5000, conversions: 320, conversion_rate: 6.4, confidence: 85, start_date: '2024-01-01' },
-  { id: '3', name: 'Email Subject Line', variant: 'A', status: 'completed', visitors: 10000, conversions: 500, conversion_rate: 5.0, confidence: 92, start_date: '2024-01-15' },
-  { id: '4', name: 'Email Subject Line', variant: 'B', status: 'completed', visitors: 10000, conversions: 650, conversion_rate: 6.5, confidence: 92, start_date: '2024-01-15' },
-  { id: '5', name: 'Pricing Page Layout', variant: 'A', status: 'draft', visitors: 0, conversions: 0, conversion_rate: 0, confidence: 0, start_date: '2024-02-01' },
-]
-
 export default function ABTestingPage() {
-  const { data: testsResponse, isLoading } = useQuery<{ tests: ABTest[] }>({
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  const [openDialog, setOpenDialog] = useState(false)
+  const [form, setForm] = useState({ name: '', variant: 'A', start_date: new Date().toISOString().split('T')[0] })
+
+  const { data: testsResponse, isLoading, isError } = useQuery<{ tests: ABTest[] }>({
     queryKey: ['ab-tests'],
     queryFn: async () => {
       return abTestApi.getAll()
     },
-    initialData: { tests: defaultTests },
   })
 
-  const tests = testsResponse?.tests || defaultTests
+  const tests = testsResponse?.tests ?? []
+
+  const createMutation = useMutation({
+    mutationFn: (data: typeof form) => abTestApi.create(data as any),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['ab-tests'] })
+      setOpenDialog(false)
+      setForm({ name: '', variant: 'A', start_date: new Date().toISOString().split('T')[0] })
+      toast.success('A/B test created')
+    },
+    onError: () => toast.error('Failed to create A/B test'),
+  })
+
+  const startMutation = useMutation({
+    mutationFn: (id: string) => abTestApi.start(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['ab-tests'] })
+      toast.success('A/B test started')
+    },
+    onError: () => toast.error('Failed to start A/B test'),
+  })
+
+  const stopMutation = useMutation({
+    mutationFn: (id: string) => abTestApi.stop(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['ab-tests'] })
+      toast.success('A/B test stopped')
+    },
+    onError: () => toast.error('Failed to stop A/B test'),
+  })
 
   const getStatusColor = (status: string): 'success' | 'default' | 'warning' => {
     switch (status) {
@@ -54,7 +83,11 @@ export default function ABTestingPage() {
     return 'info'
   }
 
-  const runningTests = tests?.filter(t => t.status === 'running') || []
+  const runningTests = tests.filter(t => t.status === 'running')
+  const runningNames = new Set(runningTests.map(t => t.name)).size
+  const avgConfidence = runningTests.length > 0
+    ? runningTests.reduce((sum, t) => sum + t.confidence, 0) / runningTests.length
+    : null
 
   return (
     <Box>
@@ -62,8 +95,10 @@ export default function ABTestingPage() {
         <Typography variant="h4" fontWeight="bold">
           A/B Testing
         </Typography>
-        <Button variant="contained" disabled title="Coming soon">Create New Test</Button>
+        <Button variant="contained" onClick={() => setOpenDialog(true)}>Create New Test</Button>
       </Box>
+
+      {isError && <LoadError what="A/B tests" />}
 
       {/* Running Tests Summary */}
       <Grid container spacing={3} sx={{ mb: 4 }}>
@@ -74,7 +109,7 @@ export default function ABTestingPage() {
                 Running Tests
               </Typography>
               <Typography variant="h4" fontWeight="bold" color="success.main">
-                {Math.ceil(runningTests.length / 2) || 1}
+                {runningNames}
               </Typography>
             </CardContent>
           </Card>
@@ -86,7 +121,7 @@ export default function ABTestingPage() {
                 Total Visitors
               </Typography>
               <Typography variant="h4" fontWeight="bold" color="primary">
-                {formatNumber(runningTests.reduce((sum, t) => sum + t.visitors, 0) || 10000)}
+                {formatNumber(runningTests.reduce((sum, t) => sum + t.visitors, 0))}
               </Typography>
             </CardContent>
           </Card>
@@ -98,7 +133,7 @@ export default function ABTestingPage() {
                 Avg. Confidence
               </Typography>
               <Typography variant="h4" fontWeight="bold" color="warning.main">
-                {runningTests[0]?.confidence || 85}%
+                {avgConfidence === null ? '–' : `${avgConfidence.toFixed(0)}%`}
               </Typography>
             </CardContent>
           </Card>
@@ -113,6 +148,8 @@ export default function ABTestingPage() {
           </Typography>
           {isLoading ? (
             <Skeleton height={200} />
+          ) : isError ? null : runningTests.length === 0 ? (
+            <Typography variant="body2" color="text.secondary">No tests are running.</Typography>
           ) : (
             <Grid container spacing={2}>
               {runningTests.slice(0, 4).map((test) => (
@@ -149,11 +186,8 @@ export default function ABTestingPage() {
                       </Grid>
                     </Grid>
                     <Box sx={{ mt: 2, display: 'flex', gap: 1 }}>
-                      <Button size="small" variant="outlined" startIcon={<StopIcon />} disabled title="Coming soon">
+                      <Button size="small" variant="outlined" startIcon={<StopIcon />} onClick={() => stopMutation.mutate(test.id)} disabled={stopMutation.isPending}>
                         Stop
-                      </Button>
-                      <Button size="small" variant="outlined" startIcon={<AnalyticsIcon />} disabled title="Coming soon">
-                        Analytics
                       </Button>
                     </Box>
                   </Paper>
@@ -172,6 +206,8 @@ export default function ABTestingPage() {
           </Typography>
           {isLoading ? (
             <Skeleton height={200} />
+          ) : isError ? null : tests.length === 0 ? (
+            <EmptyState icon={ScienceIcon} title="No A/B tests yet" description="Create a test to compare two variants." actionLabel="Create New Test" onAction={() => setOpenDialog(true)} />
           ) : (
             <Box sx={{ overflowX: 'auto' }}>
               <TableContainer>
@@ -216,7 +252,7 @@ export default function ABTestingPage() {
                         </TableCell>
                         <TableCell>
                           {test.status === 'draft' && (
-                            <Button size="small" variant="contained" startIcon={<PlayArrowIcon />} disabled title="Coming soon">
+                            <Button size="small" variant="contained" startIcon={<PlayArrowIcon />} onClick={() => startMutation.mutate(test.id)} disabled={startMutation.isPending}>
                               Start
                             </Button>
                           )}
@@ -230,6 +266,26 @@ export default function ABTestingPage() {
           )}
         </CardContent>
       </Card>
+
+      <Dialog open={openDialog} onClose={() => setOpenDialog(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>Create New Test</DialogTitle>
+        <DialogContent>
+          <Box sx={{ pt: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <TextField label="Test Name" fullWidth required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            <TextField label="Variant" fullWidth select value={form.variant} onChange={(e) => setForm({ ...form, variant: e.target.value })}>
+              <MenuItem value="A">A</MenuItem>
+              <MenuItem value="B">B</MenuItem>
+            </TextField>
+            <TextField label="Start Date" fullWidth required type="date" value={form.start_date} onChange={(e) => setForm({ ...form, start_date: e.target.value })} />
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setOpenDialog(false)}>Cancel</Button>
+          <Button variant="contained" onClick={() => createMutation.mutate(form)} disabled={createMutation.isPending || !form.name.trim()}>
+            {createMutation.isPending ? 'Creating...' : 'Create'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   )
 }

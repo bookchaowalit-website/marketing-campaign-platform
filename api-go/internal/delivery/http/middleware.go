@@ -50,7 +50,12 @@ func AuthMiddleware(authService *service.AuthService) gin.HandlerFunc {
 
 		// The organization comes from the membership table, never from the
 		// client. Without one there is nothing the user may see: refuse.
-		organizationID, err := authService.ResolveOrganization(c.Request.Context(), claims.UserID)
+		organizationID, err := authService.ResolveOrganization(c.Request.Context(), claims)
+		if errors.Is(err, service.ErrTokenRevoked) {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Token has been revoked"})
+			c.Abort()
+			return
+		}
 		if errors.Is(err, domain.ErrNoOrganization) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "No active organization"})
 			c.Abort()

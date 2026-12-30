@@ -16,6 +16,7 @@ import { approvalApi } from '@/lib/api-client'
 import { useToast } from '@/hooks/useToast'
 import { ConfirmDialog, useConfirmDialog } from '@/components/ConfirmDialog'
 import { EmptyState } from '@/components/EmptyState'
+import { LoadError } from '@/components/LoadError'
 
 interface TabPanelProps {
   children?: React.ReactNode
@@ -32,8 +33,6 @@ function TabPanel(props: TabPanelProps) {
   )
 }
 
-const defaultRequests: any[] = []
-
 export default function ApprovalsPage() {
   const queryClient = useQueryClient()
   const toast = useToast()
@@ -45,20 +44,18 @@ export default function ApprovalsPage() {
   const [responseAction, setResponseAction] = useState<'approve' | 'reject' | 'comment'>('approve')
   const [comments, setComments] = useState('')
 
-  const { data: myRequestsData, isLoading: myRequestsLoading } = useQuery<{ requests: any[] }>({
+  const { data: myRequestsData, isLoading: myRequestsLoading, isError: myRequestsFailed } = useQuery<{ requests: any[] }>({
     queryKey: ['approval-requests', 'my'],
     queryFn: () => approvalApi.getRequests(),
-    initialData: { requests: defaultRequests },
   })
 
-  const { data: pendingData, isLoading: pendingLoading } = useQuery<{ requests: any[] }>({
+  const { data: pendingData, isLoading: pendingLoading, isError: pendingFailed } = useQuery<{ requests: any[] }>({
     queryKey: ['approval-requests', 'pending'],
     queryFn: () => approvalApi.getRequests('pending'),
-    initialData: { requests: defaultRequests },
   })
 
-  const myRequests = myRequestsData?.requests || defaultRequests
-  const pendingRequests = pendingData?.requests || defaultRequests
+  const myRequests = myRequestsData?.requests ?? []
+  const pendingRequests = pendingData?.requests ?? []
 
   const respondMutation = useMutation({
     mutationFn: async ({ id, data }: { id: string; data: { action: string; comments: string } }) => {
@@ -108,7 +105,8 @@ export default function ApprovalsPage() {
     if (selectedRequest) {
       respondMutation.mutate({
         id: selectedRequest.id,
-        data: { action: responseAction, comments },
+        // The server stores the past tense of the action.
+        data: { action: responseAction === 'approve' ? 'approved' : responseAction === 'reject' ? 'rejected' : 'commented', comments },
       })
     }
   }
@@ -148,12 +146,12 @@ export default function ApprovalsPage() {
                     </Box>
                   </TableCell>
                   <TableCell>
-                    <Typography fontWeight="medium">{req.title || req.entity_title || '-'}</Typography>
+                    <Typography fontWeight="medium">{req.title || '-'}</Typography>
                   </TableCell>
                   <TableCell>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                       <PersonIcon fontSize="small" color="action" />
-                      {req.submitted_by || req.submitter_name || '-'}
+                      {req.submitted_by || '-'}
                     </Box>
                   </TableCell>
                   <TableCell>
@@ -217,13 +215,15 @@ export default function ApprovalsPage() {
         {/* My Requests Tab */}
         <TabPanel value={tabValue} index={0}>
           <Typography variant="h6" sx={{ mb: 2 }}>My Approval Requests</Typography>
-          {myRequestsLoading ? <Skeleton height={200} /> : renderRequestsTable(myRequests, false)}
+          {myRequestsFailed && <LoadError what="approval requests" />}
+          {myRequestsLoading ? <Skeleton height={200} /> : myRequestsFailed ? null : renderRequestsTable(myRequests, false)}
         </TabPanel>
 
         {/* Pending Approvals Tab */}
         <TabPanel value={tabValue} index={1}>
           <Typography variant="h6" sx={{ mb: 2 }}>Pending Approvals</Typography>
-          {pendingLoading ? <Skeleton height={200} /> : renderRequestsTable(pendingRequests, true)}
+          {pendingFailed && <LoadError what="pending approvals" />}
+          {pendingLoading ? <Skeleton height={200} /> : pendingFailed ? null : renderRequestsTable(pendingRequests, true)}
         </TabPanel>
       </Card>
 

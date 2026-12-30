@@ -1,7 +1,6 @@
+from types import SimpleNamespace
 from typing import List, Dict, Any
-from datetime import datetime
 from app.models.competitor import Competitor
-import random
 
 
 class MarketAnalyzer:
@@ -9,6 +8,11 @@ class MarketAnalyzer:
     
     def analyze_competitor(self, competitor: Competitor) -> Dict[str, Any]:
         """Analyze a competitor's market position"""
+        # A figure that nobody entered (NULL in an old row) counts as 0 here.
+        competitor = SimpleNamespace(**{
+            name: getattr(competitor, name) or 0
+            for name in ("market_share", "seo_score", "keywords", "backlinks", "social_followers")
+        })
         # Calculate market position score
         position_score = (
             competitor.market_share * 2 +
@@ -48,13 +52,13 @@ class MarketAnalyzer:
         if not competitors:
             return {"message": "No competitors to analyze"}
         
-        total_market_share = sum(c.market_share for c in competitors)
-        avg_seo_score = sum(c.seo_score for c in competitors) / len(competitors)
-        total_sem_spend = sum(c.sem_spend for c in competitors)
+        total_market_share = sum(c.market_share or 0 for c in competitors)
+        avg_seo_score = sum(c.seo_score or 0 for c in competitors) / len(competitors)
+        total_sem_spend = sum(c.sem_spend or 0 for c in competitors)
         
         # Market concentration (Herfindahl-Hirschman Index)
         hhi = (
-            sum((c.market_share / total_market_share * 100) ** 2 for c in competitors)
+            sum(((c.market_share or 0) / total_market_share * 100) ** 2 for c in competitors)
             if total_market_share
             else 0
         )
@@ -76,7 +80,7 @@ class MarketAnalyzer:
             "hhi_index": round(hhi, 2),
             "top_competitors": sorted(
                 competitors,
-                key=lambda c: c.market_share,
+                key=lambda c: c.market_share or 0,
                 reverse=True
             )[:3],
         }

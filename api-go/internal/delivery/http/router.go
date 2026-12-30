@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"database/sql"
 	"log"
 	"os"
@@ -159,7 +160,18 @@ func NewRouter(db *sql.DB) *Router {
 	
 	// Initialize unified campaign handler
 	unifiedCampaignRepo := repository.NewUnifiedCampaignRepository(db)
-	unifiedCampaignSvc := service.NewUnifiedCampaignService(unifiedCampaignRepo)
+	campaignApprovals := service.NewCampaignApprovalService(db)
+	if err := service.RecoverAfterRestart(context.Background(), db); err != nil {
+		log.Fatalf("Failed to settle what the last run left half done: %v", err)
+	}
+	if socialPublishService != nil {
+		campaignApprovals.AfterApproval(service.SocialPublishApproval, socialPublishService.StartTimer)
+		if err := socialPublishService.ResumeTimers(context.Background()); err != nil {
+			log.Fatalf("Failed to plan the approved posts again: %v", err)
+		}
+	}
+	campaignApprovalHandler := NewCampaignApprovalHandler(campaignApprovals)
+	unifiedCampaignSvc := service.NewUnifiedCampaignService(unifiedCampaignRepo, campaignApprovals)
 	unifiedCampaignHandler := NewUnifiedCampaignHandler(unifiedCampaignSvc)
 	
 	// Initialize social handler (only if social service is available)
@@ -180,7 +192,11 @@ func NewRouter(db *sql.DB) *Router {
 	reportingService := service.NewReportingService(db)
 
 	// Initialize email campaign service (send, track, A/B testing)
-	emailCampaignSvc := service.NewEmailCampaignService(db, emailService)
+	unsubscribeLinks, err := service.NewUnsubscribeLinks(os.Getenv("UNSUBSCRIBE_SIGNING_KEY"), jwtSecret)
+	if err != nil {
+		log.Fatal(err)
+	}
+	emailCampaignSvc := service.NewEmailCampaignService(db, emailService, unsubscribeLinks)
 	emailCampaignHandler := NewEmailCampaignHandler(emailCampaignSvc)
 
 	// Initialize marketing features handler
@@ -225,7 +241,8 @@ func NewRouter(db *sql.DB) *Router {
 
 	// Set up Gin
 	gin.SetMode(gin.ReleaseMode)
-	engine := gin.Default()
+	engine := gin.New()
+	engine.Use(gin.LoggerWithFormatter(logLine), gin.Recovery())
 
 	// Set up CORS
 	engine.Use(func(c *gin.Context) {
@@ -281,11 +298,19 @@ func NewRouter(db *sql.DB) *Router {
 		{
 			// Auth protected routes
 			protected.GET("/auth/me", authHandler.GetMe)
+			protected.PUT("/auth/me", authHandler.UpdateMe)
+			// Limited like the sign-in: it also tells whether a password is right.
+			protected.POST("/auth/change-password", RateLimitMiddleware(authLimiter, func(c *gin.Context) string {
+				return "password:" + c.GetString("user_id")
+			}), authHandler.ChangePassword)
 			protected.POST("/auth/logout", authHandler.Logout)
 			protected.POST("/auth/resend-verification", authHandler.ResendVerificationEmail)
 
 			// Dashboard
 			protected.GET("/dashboard", dashboardHandler.GetOverview)
+
+			// What happened to the campaigns of the signed-in person
+			NewNotificationHandler(service.NewNotificationService(db)).register(protected)
 
 			// Campaigns (legacy)
 			campaigns := protected.Group("/campaigns")
@@ -382,8 +407,12 @@ func NewRouter(db *sql.DB) *Router {
 				email.POST("/lists", marketingHandler.CreateEmailList)
 				email.GET("/subscribers", marketingHandler.GetSubscribers)
 				email.POST("/subscribers", marketingHandler.AddSubscriber)
-				email.GET("/campaigns", marketingHandler.GetEmailCampaigns)
+				email.POST("/subscribers/:id/consent", marketingHandler.RecordConsent)
+				email.GET("/campaigns", campaignApprovalHandler.tellMayApprove, marketingHandler.GetEmailCampaigns)
 				email.POST("/campaigns", marketingHandler.CreateEmailCampaign)
+				email.GET("/campaigns/:id", marketingHandler.GetEmailCampaign)
+				email.PUT("/campaigns/:id", marketingHandler.UpdateEmailCampaign)
+				campaignApprovalHandler.register(email, "/campaigns", service.EmailApproval)
 
 				// Email Campaign Complete (send, analytics, A/B testing)
 				email.POST("/campaigns/:id/send", emailCampaignHandler.SendCampaignEmail)
@@ -401,12 +430,18 @@ func NewRouter(db *sql.DB) *Router {
 				emailTrack.GET("/click", emailCampaignHandler.TrackClick)
 			}
 
+			// Unsubscribing needs no login. It has no rate limit: mail programs send
+			// the one-click requests of many people from a few addresses.
+			v1.GET("/email/unsubscribe", emailCampaignHandler.UnsubscribePage)
+			v1.POST("/email/unsubscribe", emailCampaignHandler.Unsubscribe)
+
 			// Social Media (Legacy - marketing_features_handler)
 			social := protected.Group("/social")
 			{
 				social.GET("/posts", marketingHandler.GetSocialPosts)
 				social.POST("/posts", marketingHandler.CreateSocialPost)
 				social.POST("/posts/:id/schedule", marketingHandler.ScheduleSocialPost)
+				campaignApprovalHandler.register(social, "/posts", service.SocialPostApproval)
 			}
 
 			// Social Publishing (Facebook/Instagram - new)
@@ -422,6 +457,7 @@ func NewRouter(db *sql.DB) *Router {
 					socialPub.GET("/posts/scheduled", socialHandler.GetScheduledPosts)
 					socialPub.POST("/posts", socialHandler.CreatePost)
 					socialPub.POST("/posts/:id/publish", socialHandler.PublishPost)
+					campaignApprovalHandler.register(socialPub, "/posts", service.SocialPublishApproval)
 					socialPub.DELETE("/posts/:id", socialHandler.DeletePost)
 					socialPub.GET("/posts/:id/analytics", socialHandler.GetAnalytics)
 				}
@@ -515,8 +551,10 @@ func NewRouter(db *sql.DB) *Router {
 				sms.POST("/lists", smsHandler.CreateSMSList)
 				sms.GET("/subscribers", smsHandler.ListSubscribers)
 				sms.POST("/subscribers", smsHandler.AddSubscriber)
-				sms.GET("/campaigns", smsHandler.ListCampaigns)
+				sms.GET("/campaigns", campaignApprovalHandler.tellMayApprove, smsHandler.ListCampaigns)
 				sms.POST("/campaigns", smsHandler.CreateCampaign)
+				sms.PUT("/campaigns/:id", smsHandler.UpdateCampaign)
+				campaignApprovalHandler.register(sms, "/campaigns", service.SMSApproval)
 				sms.POST("/campaigns/:id/send", smsHandler.SendCampaign)
 			}
 		}

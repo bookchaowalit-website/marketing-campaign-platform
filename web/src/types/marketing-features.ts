@@ -6,6 +6,7 @@ export interface EmailList {
   description: string
   status: string
   subscriber_count: number
+  mailable_count: number
   created_at: string
 }
 
@@ -16,10 +17,31 @@ export interface EmailSubscriber {
   last_name: string
   status: string
   source: string
+  consent_state: 'unknown' | 'granted' | 'withdrawn'
+  consent_source: string
+  consent_wording_version: string
+  consent_at: string | null
+  consent_withdrawn_at: string | null
   created_at: string
 }
 
-export interface EmailCampaign {
+/** The evidence that a person agreed to get marketing mail. */
+export interface ConsentEvidence {
+  source: string
+  wording_version: string
+  obtained_at: string
+}
+
+/** Who asked for a campaign to go out and who decided. */
+export interface CampaignApprovalInfo {
+  submitted_at?: string
+  approved_at?: string
+  approved_by_name?: string
+  rejected_at?: string
+  rejection_reason?: string
+}
+
+export interface EmailCampaign extends CampaignApprovalInfo {
   id: string
   name: string
   subject: string
@@ -31,6 +53,15 @@ export interface EmailCampaign {
   open_rate: number
   click_rate: number
   created_at: string
+  html_content: string
+  list_ids?: string[]
+  from_name?: string
+  from_email?: string
+  utm_source: string
+  utm_medium: string
+  utm_campaign: string
+  utm_content: string
+  planned_budget: number
 }
 
 export interface SocialPost {

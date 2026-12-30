@@ -7,6 +7,15 @@ import (
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
 )
 
+// requireProvider refuses to send a campaign that would reach nobody. Setting the
+// variable to "stub" is a developer's own choice to pretend; leaving it out is not.
+func requireProvider(connected bool, kind, variable string) error {
+	if connected || os.Getenv(variable) == "stub" {
+		return nil
+	}
+	return fmt.Errorf("no %s provider is connected, so nothing was sent", kind)
+}
+
 // NewEmailService creates the appropriate email service based on configuration
 func NewEmailService(frontendURL string) (domain.EmailService, error) {
 	provider := os.Getenv("EMAIL_PROVIDER")

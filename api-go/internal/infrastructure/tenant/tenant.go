@@ -55,6 +55,7 @@ const (
 	BudgetPeriods    Table = "SELECT 1 FROM budget_periods WHERE id = $1 AND organization_id = $2"
 	EmailLists       Table = "SELECT 1 FROM email_lists WHERE id = $1 AND organization_id = $2"
 	EmailCampaigns   Table = "SELECT 1 FROM email_campaigns WHERE id = $1 AND organization_id = $2"
+	EmailSubscribers Table = "SELECT 1 FROM email_subscribers WHERE id = $1 AND organization_id = $2"
 	EmailTemplates   Table = "SELECT 1 FROM email_templates WHERE id = $1 AND organization_id = $2"
 	SocialPosts      Table = "SELECT 1 FROM social_posts WHERE id = $1 AND organization_id = $2"
 	SocialAccounts   Table = "SELECT 1 FROM social_accounts WHERE id = $1 AND organization_id = $2"

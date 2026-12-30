@@ -1,5 +1,6 @@
 // Shared API client using Next.js API proxy (avoids CORS)
 import axios, { AxiosInstance } from 'axios';
+import type { Notification } from './notifications';
 import type {
   AuthResponse,
   RefreshTokenResponse,
@@ -7,7 +8,6 @@ import type {
   Campaign,
   ABTest,
   Competitor,
-  DashboardOverview,
   SEOMetricsResponse,
   MarketingOverview,
   AffiliateDashboard,
@@ -57,7 +57,8 @@ apiPython.interceptors.request.use((config) => {
 
 // Add response interceptor for error handling
 const handleApiError = (error: any) => {
-  if (error.response?.status === 401) {
+  // A 401 of the sign-in call means a wrong password: the login page shows it and stays open.
+  if (error.response?.status === 401 && error.config?.url !== '/v1/auth/login') {
     // Token expired or invalid - redirect to login
     if (typeof window !== 'undefined') {
       localStorage.removeItem('token');
@@ -90,6 +91,16 @@ export const authApi = {
 
   logout: async (token: string, refresh_token: string): Promise<void> => {
     await apiGo.post('/v1/auth/logout', { token, refresh_token });
+  },
+
+  updateMe: async (full_name: string): Promise<User> => {
+    const response = await apiGo.put('/v1/auth/me', { full_name });
+    return response.data;
+  },
+
+  changePassword: async (current_password: string, new_password: string): Promise<AuthResponse> => {
+    const response = await apiGo.post('/v1/auth/change-password', { current_password, new_password });
+    return response.data;
   },
 
   getMe: async (): Promise<User> => {
@@ -187,8 +198,20 @@ export const abTestApi = {
 };
 
 // Dashboard API
+export interface DashboardData {
+  total_campaigns: number;
+  active_campaigns: number;
+  total_spend: number;
+  total_revenue: number;
+  revenue_recorded: boolean;
+  roi: number;
+  conversion_rate: number;
+  top_channels: { name: string; value: number }[];
+  by_type: { name: string; clicks: number; conversions: number; spend: number }[];
+}
+
 export const dashboardApi = {
-  getOverview: async (): Promise<DashboardOverview> => {
+  getOverview: async (): Promise<DashboardData> => {
     const response = await apiGo.get('/v1/dashboard');
     return response.data;
   },
@@ -196,7 +219,8 @@ export const dashboardApi = {
 
 // Competitor API (Python)
 export const competitorApi = {
-  getAll: async (skip = 0, limit = 20): Promise<{ competitors: Competitor[]; total: number }> => {
+  // The server answers with a plain list, not an object.
+  getAll: async (skip = 0, limit = 20): Promise<Competitor[]> => {
     const response = await apiPython.get(`/v1/competitors?skip=${skip}&limit=${limit}`);
     return response.data;
   },
@@ -232,52 +256,82 @@ export const competitorApi = {
 };
 
 // SEO API (Python)
+export interface SEOSourcesResponse {
+  sources: string[];
+}
+
+export interface SEOMetricsData {
+  organic_traffic: number | null;
+  keywords: number | null;
+  avg_position: number | null;
+  domain_authority: number | null;
+  backlinks: number | null;
+  referring_domains: number | null;
+}
+
+export interface SEOKeyword {
+  keyword: string;
+  position: number | null;
+  search_volume: number | null;
+  difficulty: number | null;
+}
+
 export const seoApi = {
-  getMetrics: async (domain: string): Promise<SEOMetricsResponse> => {
-    const response = await apiPython.get(`/v1/seo/metrics?domain=${domain}`);
+  getSources: async (): Promise<SEOSourcesResponse> => {
+    const response = await apiPython.get('/v1/seo/sources');
     return response.data;
   },
 
-  getKeywords: async (domain: string, limit = 50): Promise<any> => {
-    const response = await apiPython.get(`/v1/seo/keywords?domain=${domain}&limit=${limit}`);
+  getMetrics: async (domain: string): Promise<{ source: string; metrics: SEOMetricsData }> => {
+    const response = await apiPython.get('/v1/seo/metrics', { params: { domain } });
     return response.data;
   },
 
-  audit: async (domain: string): Promise<any> => {
-    const response = await apiPython.get(`/v1/seo/audit?domain=${domain}`);
-    return response.data;
-  },
-
-  backlinks: async (domain: string, limit = 100): Promise<any> => {
-    const response = await apiPython.get(`/v1/seo/backlinks?domain=${domain}&limit=${limit}`);
+  getKeywords: async (domain: string, limit = 50): Promise<{ source: string; keywords: SEOKeyword[] }> => {
+    const response = await apiPython.get('/v1/seo/keywords', { params: { domain, limit } });
     return response.data;
   },
 };
 
 // Analytics API (Python)
+export interface AnalyticsSummary {
+  campaigns: number;
+  impressions: number;
+  clicks: number;
+  conversions: number;
+  spend: number;
+  click_rate: number;
+  conversion_rate: number;
+}
+
+export interface AnalyticsChannel {
+  name: string;
+  impressions: number;
+  clicks: number;
+  conversions: number;
+  spend: number;
+  rate: number;
+}
+
+export interface FunnelStage {
+  stage: string;
+  count: number;
+  percent: number;
+}
+
 export const analyticsApi = {
-  getSummary: async (days = 30): Promise<any> => {
-    const response = await apiPython.get(`/v1/analytics/summary?days=${days}`);
+  getSummary: async (): Promise<AnalyticsSummary> => {
+    const response = await apiPython.get('/v1/analytics/summary');
     return response.data;
   },
 
-  getChannels: async (): Promise<any> => {
+  getChannels: async (): Promise<AnalyticsChannel[]> => {
     const response = await apiPython.get('/v1/analytics/channels');
     return response.data;
   },
 
-  getConversionFunnel: async (): Promise<any> => {
+  getConversionFunnel: async (): Promise<FunnelStage[]> => {
     const response = await apiPython.get('/v1/analytics/conversion/funnel');
-    return response.data;
-  },
-
-  getTrends: async (metric: string, period: string): Promise<any> => {
-    const response = await apiPython.get(`/v1/analytics/trends?metric=${metric}&period=${period}`);
-    return response.data;
-  },
-
-  predict: async (days = 30): Promise<any> => {
-    const response = await apiPython.post(`/v1/analytics/predict?days=${days}`);
     return response.data;
   },
 };
@@ -448,6 +502,24 @@ export const approvalApi = {
   respond: async (id: string, data: { action: string; comments: string }) => { const r = await apiGo.post(`/v1/approval/requests/${id}/respond`, data); return r.data; },
 };
 
+// Notifications of the signed-in person
+export const notificationApi = {
+  list: async (): Promise<Notification[]> => { const r = await apiGo.get('/v1/notifications'); return r.data.notifications; },
+  unreadCount: async (): Promise<number> => { const r = await apiGo.get('/v1/notifications/unread-count'); return r.data.unread_count; },
+  markRead: async (id: string) => { await apiGo.post(`/v1/notifications/${id}/read`); },
+  markAllRead: async () => { await apiGo.post('/v1/notifications/read-all'); },
+};
+
+// The steps between a campaign and its approval
+export type CampaignKind = 'email' | 'sms';
+export type ApprovalStep = 'submit' | 'approve' | 'reject';
+export const campaignApprovalApi = {
+  step: async (kind: CampaignKind, id: string, step: ApprovalStep, reason?: string) => {
+    const r = await apiGo.post(`/v1/${kind}/campaigns/${id}/${step}`, step === 'reject' ? { reason } : undefined);
+    return r.data;
+  },
+};
+
 // Email Campaign API (Complete)
 export const emailCampaignApi = {
   sendCampaign: async (id: string) => apiGo.post(`/v1/email/campaigns/${id}/send`),
@@ -465,6 +537,7 @@ export const adsApi = {
   getCampaigns: async () => { const r = await apiGo.get('/v1/ads/campaigns'); return r.data; },
   pauseCampaign: async (id: string) => apiGo.post(`/v1/ads/campaigns/${id}/pause`),
   activateCampaign: async (id: string) => apiGo.post(`/v1/ads/campaigns/${id}/activate`),
+  syncCampaign: async (id: string) => apiGo.post(`/v1/ads/campaigns/${id}/sync`),
 };
 
 // SMS API
@@ -475,5 +548,6 @@ export const smsApi = {
   addSubscriber: async (data: any) => { const r = await apiGo.post('/v1/sms/subscribers', data); return r.data; },
   getCampaigns: async () => { const r = await apiGo.get('/v1/sms/campaigns'); return r.data; },
   createCampaign: async (data: any) => { const r = await apiGo.post('/v1/sms/campaigns', data); return r.data; },
+  updateCampaign: async (id: string, data: any) => { const r = await apiGo.put(`/v1/sms/campaigns/${id}`, data); return r.data; },
   sendCampaign: async (id: string) => { const r = await apiGo.post(`/v1/sms/campaigns/${id}/send`); return r.data; },
 };

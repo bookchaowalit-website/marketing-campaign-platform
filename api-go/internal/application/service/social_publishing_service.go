@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"time"
@@ -178,10 +179,9 @@ func (s *SocialPublishService) CreatePost(ctx context.Context, orgID, accountID,
 		UpdatedAt:      time.Now(),
 	}
 
-	if scheduledAt != nil {
-		post.Status = "scheduled"
-		post.ScheduledAt = scheduledAt
-	}
+	// A planned post waits for its approval like every other one; the approval
+	// starts the timer.
+	post.ScheduledAt = scheduledAt
 
 	query := `
 		INSERT INTO social_publish_posts (id, organization_id, account_id, content, media_urls, 
@@ -194,18 +194,36 @@ func (s *SocialPublishService) CreatePost(ctx context.Context, orgID, accountID,
 		return nil, err
 	}
 
-	// If scheduled, add to scheduler
-	if scheduledAt != nil && !scheduledAt.IsZero() {
-		s.scheduler.SchedulePost(post.ID, *scheduledAt, func() {
-			s.PublishPost(ctx, orgID, post.ID)
-		})
-	}
-
 	return post, nil
 }
 
 // PublishPost publishes a post immediately
 func (s *SocialPublishService) PublishPost(ctx context.Context, orgID, postID string) error {
+	// One statement checks the approval and takes the post, so the timer and a
+	// person cannot publish it twice.
+	err := tenant.Affected(s.db.ExecContext(ctx, `
+		UPDATE social_publish_posts SET status = 'publishing', updated_at = NOW() WHERE id = $1 AND organization_id = $2 AND status = 'approved'
+	`, postID, orgID))
+	if errors.Is(err, domain.ErrNotFound) {
+		var one int
+		if err := s.db.QueryRowContext(ctx, `SELECT 1 FROM social_publish_posts WHERE id = $1 AND organization_id = $2`, postID, orgID).Scan(&one); err != nil {
+			return fmt.Errorf("post: %w", tenant.NotFound(err))
+		}
+		return domain.ErrNotApproved
+	}
+	if err != nil {
+		return err
+	}
+	if err := s.publish(context.WithoutCancel(ctx), orgID, postID); err != nil {
+		if _, saveErr := s.db.Exec(`UPDATE social_publish_posts SET status = 'failed', error_msg = $1, updated_at = NOW() WHERE id = $2`, err.Error(), postID); saveErr != nil {
+			log.Printf("Warning: failed to store that a post failed: %v", saveErr)
+		}
+		return err
+	}
+	return nil
+}
+
+func (s *SocialPublishService) publish(ctx context.Context, orgID, postID string) error {
 	var post domain.SocialPublishPost
 	var account domain.SocialPublishAccount
 	
@@ -242,17 +260,31 @@ func (s *SocialPublishService) PublishPost(ctx context.Context, orgID, postID st
 	var platformClient domain.SocialPublishClient
 	switch post.Platform {
 	case "facebook":
-		platformClient = s.facebook
+		if s.facebook != nil {
+			platformClient = s.facebook
+		}
 	case "instagram":
-		platformClient = s.instagram
+		if s.instagram != nil {
+			platformClient = s.instagram
+		}
 	case "tiktok":
-		platformClient = s.tiktok
+		if s.tiktok != nil {
+			platformClient = s.tiktok
+		}
 	case "twitter":
-		platformClient = s.twitter
+		if s.twitter != nil {
+			platformClient = s.twitter
+		}
 	case "linkedin":
-		platformClient = s.linkedin
+		if s.linkedin != nil {
+			platformClient = s.linkedin
+		}
 	default:
 		return fmt.Errorf("unsupported platform: %s", post.Platform)
+	}
+
+	if platformClient == nil {
+		return fmt.Errorf("publishing to %s is not set up on this server", post.Platform)
 	}
 
 	var platformPostID string
@@ -263,8 +295,6 @@ func (s *SocialPublishService) PublishPost(ctx context.Context, orgID, postID st
 	}
 	
 	if err != nil {
-		// Update post status to failed
-		s.db.Exec(`UPDATE social_publish_posts SET status = 'failed', error_msg = $1, updated_at = NOW() WHERE id = $2`, err.Error(), postID)
 		return fmt.Errorf("publish failed: %w", err)
 	}
 
@@ -470,7 +500,7 @@ func (s *SocialPublishService) GetScheduledPosts(ctx context.Context, orgID stri
 			platform, status, scheduled_at, published_at, COALESCE(platform_post_id, ''), COALESCE(error_msg, ''),
 			created_at, updated_at
 		FROM social_publish_posts
-		WHERE organization_id = $1 AND status = 'scheduled'
+		WHERE organization_id = $1 AND status IN ('approved', 'scheduled') AND scheduled_at IS NOT NULL
 		ORDER BY scheduled_at ASC
 	`
 	rows, err := s.db.Query(query, orgID)

@@ -11,7 +11,8 @@ interface EmptyStateProps {
 
 export function EmptyState({ icon: Icon, title, description, actionLabel, onAction }: EmptyStateProps) {
   return (
-    <Box sx={{ py: 8, textAlign: 'center' }}>
+    // In a table wider than the screen, stay whole in the part that shows (see MuiTableContainer in the theme).
+    <Box className="empty-state" sx={{ py: 8, textAlign: 'center', position: 'sticky', left: 16, maxWidth: 'calc(100cqw - 32px)' }}>
       <Icon sx={{ fontSize: 64, color: 'text.disabled', mb: 2 }} />
       <Typography variant="h6" color="text.secondary" gutterBottom>
         {title}

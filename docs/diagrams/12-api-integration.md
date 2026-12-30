@@ -25,11 +25,11 @@ Base path ของ Go คือ `/api/v1` (ผ่าน web เป็น `/api/
 | api-go | `/budget`, `/calendar`, `/approval` | JWT | periods, allocations, transactions, alerts; events, views; workflows, requests, `POST requests/:id/respond` |
 | api-go | `/ads` | JWT + admin | `POST platforms/connect`, `GET platforms`, `GET/POST campaigns`, `GET campaigns/:id`, `POST campaigns/:id/sync, pause, activate` |
 | api-go | `/sms` | JWT + admin | `GET/POST lists, subscribers, campaigns`, `POST campaigns/:id/send` |
-| api-go gRPC | `:GRPC_PORT` (default 9090) | Bearer JWT + org จาก membership; plaintext, reflection | `CampaignService` 7 RPC, `AnalyticsService` 3 RPC, `ABTestService` Unimplemented |
+| api-go gRPC | `:GRPC_PORT` (default 9090) | Bearer JWT + org จาก membership; plaintext, reflection | `CampaignService` 5 RPC (Create และ Update ตอบ Unimplemented), `AnalyticsService.GetDashboard` (อีก 2 ตัว Unimplemented), `ABTestService` Unimplemented |
 | api-python | `/health`, `/` | none | status, name and docs link (`/docs` Swagger default ของ FastAPI) |
 | api-python | `/api/v1/competitors` | JWT | list, get, create, update, delete, `/{id}/analyze`, `/market/overview` |
-| api-python | `/api/v1/seo` | JWT | `sources, metrics, keywords, backlinks, rankings, audit, competitors/compare`, `POST track` |
-| api-python | `/api/v1/analytics` | JWT | `summary, trends, channels, conversion/funnel, attribution, roi`, `POST predict` |
+| api-python | `/api/v1/seo` | JWT | `sources, metrics, keywords`; ไม่มี source ที่ต่อไว้ = 503 |
+| api-python | `/api/v1/analytics` | JWT | `summary, channels, conversion/funnel` |
 | api-python | `/api/v1/grpc` | JWT | `status`, `POST campaigns/sync`, `analytics/stream`, `campaigns/{id}`, `competitors/{id}` |
 | web | `/api/health` | none | `{status, service, commit}` จาก `VERCEL_GIT_COMMIT_SHA` |
 

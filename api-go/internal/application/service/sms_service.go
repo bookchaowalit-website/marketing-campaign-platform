@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"log"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
 )
@@ -94,8 +95,23 @@ func (s *SMSService) OptOutSubscriber(ctx context.Context, orgID, id, reason str
 // ===========================
 
 func (s *SMSService) CreateCampaign(ctx context.Context, c *domain.SMSCampaign) error {
+	if err := checkBudget(c.PlannedBudget); err != nil {
+		return err
+	}
 	c.Status = "draft"
 	return s.campaignRepo.Create(c)
+}
+
+// UpdateCampaign changes a campaign that has not gone out. The database returns
+// it to draft when the message, the list, the time or the budget changed.
+func (s *SMSService) UpdateCampaign(ctx context.Context, c *domain.SMSCampaign) (*domain.SMSCampaign, error) {
+	if err := checkBudget(c.PlannedBudget); err != nil {
+		return nil, err
+	}
+	if err := s.campaignRepo.UpdateContent(c); err != nil {
+		return nil, err
+	}
+	return s.campaignRepo.GetByID(c.OrganizationID, c.ID)
 }
 
 func (s *SMSService) GetCampaign(ctx context.Context, orgID, id string) (*domain.SMSCampaign, error) {
@@ -112,16 +128,22 @@ func (s *SMSService) SendCampaign(ctx context.Context, orgID, id string) error {
 		return err
 	}
 
-	if campaign.Status != "draft" {
-		return errors.New("campaign must be in draft status to send")
+	if campaign.Status != "approved" {
+		return domain.ErrNotApproved
 	}
-
-	// Update campaign status to sending
-	if err := s.campaignRepo.UpdateStatus(orgID, id, "sending"); err != nil {
+	if campaign.ListID == nil {
+		return errors.New("campaign must have a list assigned")
+	}
+	if err := requireProvider(s.twilioClient != nil, "SMS", "SMS_PROVIDER"); err != nil {
 		return err
 	}
 
-	// Get subscribers from the list
+	// Only one request gets the campaign, and only while it is still approved.
+	// What it returns is what was approved.
+	campaign, err = s.campaignRepo.StartSending(orgID, id)
+	if err != nil {
+		return err
+	}
 	if campaign.ListID == nil {
 		return errors.New("campaign must have a list assigned")
 	}
@@ -139,9 +161,15 @@ func (s *SMSService) SendCampaign(ctx context.Context, orgID, id string) error {
 
 	// Send SMS to each subscriber
 	sentCount := 0
-	deliveredCount := 0
 	failedCount := 0
 	totalCost := 0.0
+	// A status that is not saved leaves the message "pending", which a restart reads
+	// as possibly sent: it is not sent twice, and the loss is logged.
+	record := func(logID, status, sid, reason string) {
+		if err := s.logRepo.UpdateStatus(logID, status, sid, reason); err != nil {
+			log.Printf("SMS campaign %s: the status %q of a message was not saved: %v", id, status, err)
+		}
+	}
 
 	for _, sub := range subscribers {
 		logEntry := &domain.SMSLog{
@@ -165,30 +193,33 @@ func (s *SMSService) SendCampaign(ctx context.Context, orgID, id string) error {
 		if s.twilioClient != nil {
 			sid, cost, err := s.twilioClient.SendMessage(sub.Phone, message)
 			if err != nil {
-				s.logRepo.UpdateStatus(logEntry.ID, "failed", "", err.Error())
+				// Twilio may have taken it: "pending" is never sent again.
+				status, reason := "failed", err.Error()
+				if !certainlyNotSent(err) {
+					status, reason = "pending", "It is not known whether this message went out, so it is not sent again: "+reason
+				}
+				record(logEntry.ID, status, "", reason)
 				failedCount++
 				continue
 			}
 
-			s.logRepo.UpdateStatus(logEntry.ID, "sent", sid, "")
+			record(logEntry.ID, "sent", sid, "")
 			sentCount++
 
 			if cost > 0 {
 				totalCost += cost
 			}
-
-			// Simulate delivery (in production, handle webhook callbacks)
-			deliveredCount++
 		} else {
-			// Stub mode: simulate sending
-			s.logRepo.UpdateStatus(logEntry.ID, "sent", "stub_"+logEntry.ID, "")
+			// SMS_PROVIDER=stub: nothing leaves this machine
+			record(logEntry.ID, "sent", "stub_"+logEntry.ID, "")
 			sentCount++
-			deliveredCount++
 		}
 	}
 
+	// Twilio accepting a message is not delivery, and no delivery reports are read
+	// yet, so none is counted as delivered.
 	// Update campaign stats (repository computes and persists status itself)
-	if err := s.campaignRepo.UpdateSendStats(orgID, id, sentCount, deliveredCount, failedCount, totalCost); err != nil {
+	if err := s.campaignRepo.UpdateSendStats(orgID, id, sentCount, 0, failedCount, totalCost); err != nil {
 		return err
 	}
 

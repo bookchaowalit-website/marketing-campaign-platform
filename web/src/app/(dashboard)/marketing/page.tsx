@@ -24,6 +24,7 @@ import { useState } from 'react'
 import { EmailCampaign, SocialPost, EmailList, EmailSubscriber, LandingPage, AutomationWorkflow, Influencer } from '@/types/marketing-features'
 import { TabPanel } from '@/components/TabPanel'
 import { formatNumber } from '@/lib/utils'
+import { LoadError } from '@/components/LoadError'
 
 export default function MarketingHubPage() {
   const { user } = useAuth()
@@ -37,92 +38,44 @@ export default function MarketingHubPage() {
   const [createForm, setCreateForm] = useState<Record<string, string>>({})
 
   // Fetch data
-  const { data: overview, isLoading: overviewLoading, refetch: refetchOverview } = useQuery({
+  const { data: overview, isLoading: overviewLoading, isError: overviewFailed, refetch: refetchOverview } = useQuery({
     queryKey: ['marketingOverview'],
-    queryFn: async () => {
-      try {
-        return await marketingApi.getMarketingOverview()
-      } catch {
-        return null
-      }
-    },
+    queryFn: () => marketingApi.getMarketingOverview(),
   })
 
-  const { data: emailLists, isLoading: listsLoading } = useQuery({
+  const { data: emailLists, isLoading: listsLoading, isError: listsFailed } = useQuery({
     queryKey: ['emailLists'],
-    queryFn: async () => {
-      try {
-        return await marketingApi.getEmailLists()
-      } catch {
-        return { lists: [], total: 0 }
-      }
-    },
+    queryFn: () => marketingApi.getEmailLists(),
   })
 
-  const { data: campaigns, isLoading: campaignsLoading } = useQuery({
+  const { data: campaigns, isLoading: campaignsLoading, isError: campaignsFailed } = useQuery({
     queryKey: ['emailCampaigns'],
-    queryFn: async () => {
-      try {
-        return await marketingApi.getEmailCampaigns(10, 0)
-      } catch {
-        return { campaigns: [], total: 0 }
-      }
-    },
+    queryFn: () => marketingApi.getEmailCampaigns(10, 0),
   })
 
-  const { data: subscribers, isLoading: subscribersLoading } = useQuery({
+  const { data: subscribers, isLoading: subscribersLoading, isError: subscribersFailed } = useQuery({
     queryKey: ['emailSubscribers'],
-    queryFn: async () => {
-      try {
-        return await marketingApi.getSubscribers(10, 0)
-      } catch {
-        return { subscribers: [], total: 0 }
-      }
-    },
+    queryFn: () => marketingApi.getSubscribers(10, 0),
   })
 
-  const { data: socialPosts, isLoading: postsLoading } = useQuery({
+  const { data: socialPosts, isLoading: postsLoading, isError: postsFailed } = useQuery({
     queryKey: ['socialPosts'],
-    queryFn: async () => {
-      try {
-        return await marketingApi.getSocialPosts(10, 0)
-      } catch {
-        return { posts: [], total: 0 }
-      }
-    },
+    queryFn: () => marketingApi.getSocialPosts(10, 0),
   })
 
-  const { data: landingPages, isLoading: pagesLoading } = useQuery({
+  const { data: landingPages, isLoading: pagesLoading, isError: pagesFailed } = useQuery({
     queryKey: ['landingPages'],
-    queryFn: async () => {
-      try {
-        return await marketingApi.getLandingPages(10, 0)
-      } catch {
-        return { pages: [], total: 0 }
-      }
-    },
+    queryFn: () => marketingApi.getLandingPages(10, 0),
   })
 
-  const { data: workflows, isLoading: workflowsLoading } = useQuery({
+  const { data: workflows, isLoading: workflowsLoading, isError: workflowsFailed } = useQuery({
     queryKey: ['automationWorkflows'],
-    queryFn: async () => {
-      try {
-        return await marketingApi.getWorkflows()
-      } catch {
-        return { workflows: [], total: 0 }
-      }
-    },
+    queryFn: () => marketingApi.getWorkflows(),
   })
 
-  const { data: influencers, isLoading: influencersLoading } = useQuery({
+  const { data: influencers, isLoading: influencersLoading, isError: influencersFailed } = useQuery({
     queryKey: ['influencers'],
-    queryFn: async () => {
-      try {
-        return await marketingApi.getInfluencers(10, 0)
-      } catch {
-        return { influencers: [], total: 0 }
-      }
-    },
+    queryFn: () => marketingApi.getInfluencers(10, 0),
   })
 
   // Create mutations
@@ -181,7 +134,7 @@ export default function MarketingHubPage() {
     { label: 'Email Subscribers', value: overview?.email?.total_subscribers || 0, color: 'primary.main', icon: EmailIcon, tab: 0 },
     { label: 'Social Posts', value: overview?.social?.total_posts || 0, color: 'success.main', icon: ShareIcon, tab: 1 },
     { label: 'Landing Pages', value: overview?.landing_pages?.total_pages || 0, color: 'secondary.main', icon: WebIcon, tab: 2 },
-    { label: 'Workflows', value: overview?.influencers?.total_influencers || 0, color: 'warning.main', icon: PeopleIcon, tab: 4 },
+    { label: 'Influencers', value: overview?.influencers?.total_influencers || 0, color: 'warning.main', icon: PeopleIcon, tab: 4 },
   ]
 
   const getStatusColor = (status: string): 'success' | 'warning' | 'error' | 'default' | 'info' => {
@@ -219,6 +172,7 @@ export default function MarketingHubPage() {
 
   return (
     <Box>
+      {(overviewFailed || listsFailed || campaignsFailed || subscribersFailed || postsFailed || pagesFailed || workflowsFailed || influencersFailed) && <LoadError what="the marketing data" />}
       {/* Header */}
       <Box sx={{ mb: 4, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <Box>
@@ -327,7 +281,7 @@ export default function MarketingHubPage() {
                   </Button>
                 </Box>
                 {campaignsLoading ? <Skeleton height={200} /> : (
-                  <TableContainer>
+                  <TableContainer tabIndex={0} role="region" aria-label="Email Campaigns">
                     <Table size="small">
                       <TableHead>
                         <TableRow>
@@ -363,7 +317,7 @@ export default function MarketingHubPage() {
                   </Button>
                 </Box>
                 {listsLoading ? <Skeleton height={200} /> : (
-                  <TableContainer>
+                  <TableContainer tabIndex={0} role="region" aria-label="Email Lists">
                     <Table size="small">
                       <TableHead>
                         <TableRow>
@@ -397,7 +351,7 @@ export default function MarketingHubPage() {
                   </Button>
                 </Box>
                 {subscribersLoading ? <Skeleton height={150} /> : (
-                  <TableContainer>
+                  <TableContainer tabIndex={0} role="region" aria-label="Recent Subscribers">
                     <Table size="small">
                       <TableHead>
                         <TableRow>
@@ -439,7 +393,7 @@ export default function MarketingHubPage() {
               </Button>
             </Box>
             {postsLoading ? <Skeleton height={300} /> : (
-              <TableContainer>
+              <TableContainer tabIndex={0} role="region" aria-label="Social Media Posts">
                 <Table>
                   <TableHead>
                     <TableRow>
@@ -489,7 +443,7 @@ export default function MarketingHubPage() {
               </Button>
             </Box>
             {pagesLoading ? <Skeleton height={300} /> : (
-              <TableContainer>
+              <TableContainer tabIndex={0} role="region" aria-label="Landing Pages">
                 <Table>
                   <TableHead>
                     <TableRow>
@@ -535,7 +489,7 @@ export default function MarketingHubPage() {
               </Button>
             </Box>
             {workflowsLoading ? <Skeleton height={300} /> : (
-              <TableContainer>
+              <TableContainer tabIndex={0} role="region" aria-label="Automation Workflows">
                 <Table>
                   <TableHead>
                     <TableRow>
@@ -577,7 +531,7 @@ export default function MarketingHubPage() {
               </Button>
             </Box>
             {influencersLoading ? <Skeleton height={300} /> : (
-              <TableContainer>
+              <TableContainer tabIndex={0} role="region" aria-label="Influencers">
                 <Table>
                   <TableHead>
                     <TableRow>

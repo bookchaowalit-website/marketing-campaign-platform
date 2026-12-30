@@ -25,7 +25,6 @@ import AdsClickIcon from '@mui/icons-material/AdsClick'
 import SmsIcon from '@mui/icons-material/Sms'
 import EmailIcon from '@mui/icons-material/Email'
 import VideoLibraryIcon from '@mui/icons-material/VideoLibrary'
-import SocialDistanceIcon from '@mui/icons-material/SocialDistance'
 import ListAltIcon from '@mui/icons-material/ListAlt'
 import SettingsIcon from '@mui/icons-material/Settings'
 import ListSubheader from '@mui/material/ListSubheader'
@@ -54,7 +53,6 @@ const navGroups = [
       { href: '/email-campaigns', icon: <EmailIcon />, label: 'Email Campaigns' },
       { href: '/video', icon: <VideoLibraryIcon />, label: 'Video Marketing' },
       { href: '/seo', icon: <SearchIcon />, label: 'SEO & SEM' },
-      { href: '/social', icon: <SocialDistanceIcon />, label: 'Social' },
     ],
   },
   {
@@ -162,10 +160,11 @@ export default function Sidebar({ onItemClick }: SidebarProps) {
 
       <List sx={{ px: 1 }}>
         {navGroups.map((group) => (
-          <Box key={group.subheader}>
-            <ListSubheader sx={{ lineHeight: 2, bgcolor: 'transparent', fontSize: '0.7rem' }} disableSticky>
+          <Box component="li" key={group.subheader}>
+            <ListSubheader component="div" sx={{ lineHeight: 2, bgcolor: 'transparent', fontSize: '0.7rem' }} disableSticky>
               {group.subheader.toUpperCase()}
             </ListSubheader>
+            <List disablePadding aria-label={group.subheader}>
             {group.items.map((item) => (
               <ListItem key={item.href} disablePadding>
                 <ListItemButton
@@ -192,6 +191,7 @@ export default function Sidebar({ onItemClick }: SidebarProps) {
                 </ListItemButton>
               </ListItem>
             ))}
+            </List>
           </Box>
         ))}
       </List>

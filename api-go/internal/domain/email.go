@@ -44,6 +44,7 @@ type EmailService interface {
 	SendPasswordResetEmail(to, resetURL string) error
 	SendVerificationEmail(to, verificationURL string) error
 	SendWelcomeEmail(to, name string) error
-	// SendEmail sends a marketing email (added for email campaigns)
-	SendEmail(to, name, subject, htmlContent, textContent string) error
+	// SendCampaignMail sends one marketing mail with the headers of
+	// CampaignMail.Headers, and refuses a mail that has none.
+	SendCampaignMail(mail CampaignMail) error
 }
