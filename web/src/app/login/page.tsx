@@ -84,7 +84,7 @@ export default function LoginPage() {
           </form>
 
           <Box sx={{ mt: 2, textAlign: 'center' }}>
-            <Link component={NextLink} href="/forgot-password" variant="body2" underline="hover">
+            <Link component={NextLink} href="/forgot-password" variant="body2" underline="hover" sx={{ display: 'inline-flex', alignItems: 'center', minHeight: 24 }}>
               Forgot your password?
             </Link>
           </Box>
