@@ -25,7 +25,7 @@ type UpdateCalendarEventRequest struct {
 	CampaignID  *string  `json:"campaign_id,omitempty"`
 	EventType   string   `json:"event_type"`
 	Title       string   `json:"title"`
-	Description string   `json:"description"`
+	Description *string  `json:"description"` // empty clears it, as for campaign_id, channel and end_time
 	StartTime   string   `json:"start_time"`
 	EndTime     *string  `json:"end_time,omitempty"`
 	AllDay      *bool    `json:"all_day"`

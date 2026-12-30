@@ -51,10 +51,20 @@ func (r *budgetPeriodRepository) Create(ctx context.Context, period *domain.Budg
 	return err
 }
 
+// periodColumns reads the period "p". The totals are added up from the stored
+// rows each time. A spend counts for the period of its allocation, and without
+// one for every period that holds its day.
+const periodColumns = `id, organization_id, name, period_type, start_date, end_date, total_budget,
+	COALESCE((SELECT SUM(a.allocated_amount) FROM budget_allocations a WHERE a.period_id = p.id), 0),
+	COALESCE((SELECT SUM(t.amount) FROM budget_transactions t WHERE t.organization_id = p.organization_id AND (
+		t.allocation_id IN (SELECT a.id FROM budget_allocations a WHERE a.period_id = p.id)
+		OR (t.allocation_id IS NULL AND t.transaction_date::date BETWEEN p.start_date AND p.end_date))), 0),
+	status, COALESCE(notes, ''), created_by, created_at, updated_at`
+
 func (r *budgetPeriodRepository) GetByID(ctx context.Context, organizationID, id string) (*domain.BudgetPeriod, error) {
 	query := `
-		SELECT id, organization_id, name, period_type, start_date, end_date, total_budget, total_allocated, total_spent, status, COALESCE(notes, ''), created_by, created_at, updated_at
-		FROM budget_periods
+		SELECT ` + periodColumns + `
+		FROM budget_periods p
 		WHERE id = $1 AND organization_id = $2
 	`
 	period := &domain.BudgetPeriod{}
@@ -87,8 +97,8 @@ func (r *budgetPeriodRepository) GetByID(ctx context.Context, organizationID, id
 
 func (r *budgetPeriodRepository) List(ctx context.Context, organizationID string, limit, offset int) ([]*domain.BudgetPeriod, error) {
 	query := `
-		SELECT id, organization_id, name, period_type, start_date, end_date, total_budget, total_allocated, total_spent, status, COALESCE(notes, ''), created_by, created_at, updated_at
-		FROM budget_periods
+		SELECT ` + periodColumns + `
+		FROM budget_periods p
 		WHERE organization_id = $1
 		ORDER BY start_date DESC
 		LIMIT $2 OFFSET $3
@@ -135,8 +145,8 @@ func (r *budgetPeriodRepository) Update(ctx context.Context, period *domain.Budg
 	query := `
 		UPDATE budget_periods
 		SET name = $2, period_type = $3, start_date = $4, end_date = $5, total_budget = $6,
-		    total_allocated = $7, total_spent = $8, status = $9, notes = $10, updated_at = $11
-		WHERE id = $1 AND organization_id = $12
+		    status = $7, notes = $8, updated_at = $9
+		WHERE id = $1 AND organization_id = $10
 	`
 	period.UpdatedAt = time.Now()
 
@@ -147,8 +157,6 @@ func (r *budgetPeriodRepository) Update(ctx context.Context, period *domain.Budg
 		period.StartDate,
 		period.EndDate,
 		period.TotalBudget,
-		period.TotalAllocated,
-		period.TotalSpent,
 		period.Status,
 		period.Notes,
 		period.UpdatedAt,

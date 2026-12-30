@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import List
 from uuid import UUID
@@ -45,7 +46,10 @@ async def create_competitor(
     service: CompetitorService = Depends(get_service)
 ):
     """Create a new competitor"""
-    return service.create_competitor(competitor)
+    try:
+        return service.create_competitor(competitor)
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="This domain is already on the list")
 
 
 @router.put("/{competitor_id}", response_model=CompetitorResponse)
@@ -55,7 +59,10 @@ async def update_competitor(
     service: CompetitorService = Depends(get_service)
 ):
     """Update an existing competitor"""
-    updated = service.update_competitor(competitor_id, competitor)
+    try:
+        updated = service.update_competitor(competitor_id, competitor)
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="This domain is already on the list")
     if not updated:
         raise HTTPException(status_code=404, detail="Competitor not found")
     return updated

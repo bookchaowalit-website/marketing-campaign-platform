@@ -128,7 +128,9 @@ export default function CalendarPage() {
 
   const updateMutation = useMutation({
     mutationFn: async ({ id, data }: { id: string; data: typeof formData }) => {
-      await calendarApi.updateEvent(id, toBody(data))
+      const body = toBody(data)
+      // A field that was emptied is sent as '', or the server would keep what it has.
+      await calendarApi.updateEvent(id, { ...body, channel: data.channel, campaign_id: data.campaign_id, end_time: body.end_time ?? '' })
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['calendar-events'] })
