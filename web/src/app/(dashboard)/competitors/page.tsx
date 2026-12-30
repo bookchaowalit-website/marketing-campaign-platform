@@ -34,6 +34,9 @@ interface MarketOverview {
 
 const emptyForm = { competitor_name: '', domain: '', type: 'direct' }
 
+// An empty field is a figure nobody knows, not 0.
+const figure = (value: string) => (value.trim() === '' ? null : Number(value))
+
 export default function CompetitorsPage() {
   const queryClient = useQueryClient()
   const toast = useToast()
@@ -85,12 +88,12 @@ export default function CompetitorsPage() {
       if (editing) {
         return competitorApi.update(editing.id, {
           ...form,
-          market_share: Number(metrics.market_share),
-          seo_score: Number(metrics.seo_score),
-          sem_spend: Number(metrics.sem_spend),
-          keywords: Number(metrics.keywords),
-          backlinks: Number(metrics.backlinks),
-          social_followers: Number(metrics.social_followers),
+          market_share: figure(metrics.market_share),
+          seo_score: figure(metrics.seo_score),
+          sem_spend: figure(metrics.sem_spend),
+          keywords: figure(metrics.keywords),
+          backlinks: figure(metrics.backlinks),
+          social_followers: figure(metrics.social_followers),
         } as any)
       }
       return competitorApi.create(form as any)

@@ -441,15 +441,14 @@ func (r *smsCampaignRepository) UpdateStatus(orgID, id, status string) error {
 }
 
 func (r *smsCampaignRepository) UpdateSendStats(orgID, id string, sentCount, deliveredCount, failedCount int, cost float64) error {
-	now := time.Now()
-	status := "sent"
-	if sentCount == 0 {
-		status = "failed"
-	}
+	// "failed" can be sent again, so it is only for a campaign of which nothing
+	// went out: a message that is still "pending" may have.
 	result, err := r.db.Exec(`
-		UPDATE sms_campaigns SET status=$1, sent_count=$2, delivered_count=$3,
-			failed_count=$4, cost=$5, updated_at=$6 WHERE id=$7 AND org_id=$8
-	`, status, sentCount, deliveredCount, failedCount, cost, now, id, orgID)
+		UPDATE sms_campaigns SET sent_count=$1, delivered_count=$2, failed_count=$3, cost=$4, updated_at=NOW(),
+			status = CASE WHEN $1::int > 0 OR EXISTS (SELECT 1 FROM sms_logs l WHERE l.campaign_id = sms_campaigns.id AND l.status = 'pending')
+				THEN 'sent' ELSE 'failed' END
+		WHERE id=$5 AND org_id=$6
+	`, sentCount, deliveredCount, failedCount, cost, id, orgID)
 	return tenant.Affected(result, err)
 }
 

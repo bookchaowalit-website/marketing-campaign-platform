@@ -299,7 +299,9 @@ func (s *AuthService) Logout(ctx context.Context, accessToken, refreshToken stri
 				TokenHash: accessTokenHashStr,
 				ExpiresAt: time.Unix(claims.ExpiresAt.Unix(), 0),
 			}
-			s.refreshRepo.Blacklist(blacklist)
+			if err := s.refreshRepo.Blacklist(blacklist); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -307,7 +309,7 @@ func (s *AuthService) Logout(ctx context.Context, accessToken, refreshToken stri
 	if refreshToken != "" {
 		refreshTokenHash := sha256.Sum256([]byte(refreshToken))
 		refreshTokenHashStr := hex.EncodeToString(refreshTokenHash[:])
-		s.refreshRepo.Revoke(refreshTokenHashStr)
+		return s.refreshRepo.Revoke(refreshTokenHashStr)
 	}
 
 	return nil

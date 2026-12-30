@@ -87,7 +87,11 @@ func (s *SendGridEmailService) SendCampaignMail(m domain.CampaignMail) error {
 		return fmt.Errorf("failed to send marketing email: %w", err)
 	}
 	if response.StatusCode >= 400 {
-		return notSent(fmt.Errorf("sendgrid returned status %d: %s", response.StatusCode, response.Body))
+		err := fmt.Errorf("sendgrid returned status %d: %s", response.StatusCode, response.Body)
+		if refusal(response.StatusCode) {
+			return notSent(err)
+		}
+		return err
 	}
 	return nil
 }

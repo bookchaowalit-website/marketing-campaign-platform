@@ -3,7 +3,7 @@ import uuid
 
 from sqlalchemy import text
 
-from app.services.seo_data_sources import SEODataService
+from app.services.seo_data_sources import GoogleSearchConsoleDataSource, SEODataService, get_seo_service
 
 COMPETITORS = "/api/v1/competitors"
 
@@ -66,3 +66,17 @@ def test_a_row_without_figures_does_not_break_the_pages(client, engine, tenant):
     assert listed.json()[0]["seo_score"] is None
     for path in ("/market/overview", f"/{caller.competitor}/analyze"):
         assert client.get(COMPETITORS + path, headers=caller.headers).status_code == 200, path
+
+
+def test_search_console_reads_only_the_set_site_and_only_for_admins(app, client, tenant, monkeypatch):
+    service = SEODataService.__new__(SEODataService)
+    service.sources = {"google_search_console": GoogleSearchConsoleDataSource("none.json", "sc-domain:own.example")}
+    monkeypatch.setitem(app.dependency_overrides, get_seo_service, lambda: service)
+    headers = tenant("console").headers
+    assert client.get("/api/v1/seo/metrics?domain=other.example", headers=headers).status_code == 404
+    assert client.get("/api/v1/seo/keywords?domain=other.example", headers=headers).status_code == 404
+    assert client.get("/api/v1/seo/metrics?domain=www.own.example", headers=headers).status_code == 502  # asked, without a key
+
+    user = {"user_id": "x", "role": "user"}
+    from app.api.seo import connected
+    assert connected(service, user) == [] and connected(service, {**user, "role": "admin"}) == ["google_search_console"]

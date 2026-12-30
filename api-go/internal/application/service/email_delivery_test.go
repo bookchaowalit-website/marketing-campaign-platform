@@ -32,6 +32,7 @@ func TestOnlyACertainFailureMayBeTriedAgain(t *testing.T) {
 		"never connected":     {neverConnected, true},
 		"refused":             {notSent(errors.New("status 400")), true},
 		"SES answered 400":    {sesError(awserr.NewRequestFailure(awserr.New("MessageRejected", "no", nil), 400, "r")), true},
+		"SES answered 503":    {sesError(awserr.NewRequestFailure(awserr.New("ServiceUnavailable", "no", nil), 503, "r")), false},
 		"SES never connected": {sesError(awserr.New("RequestError", "send", neverConnected)), true},
 		"SES connection drop": {sesError(awserr.New("RequestError", "send", io.ErrUnexpectedEOF)), false},
 		"anything not known":  {errors.New("something"), false},

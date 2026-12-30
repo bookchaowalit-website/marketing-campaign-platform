@@ -66,10 +66,13 @@ func TestABudgetKeepsOneCurrency(t *testing.T) {
 		t.Helper()
 		api.call(t, status, "POST", "/api/v1/budget/transactions", me.bearer, map[string]any{"channel": "email", "amount": 1, "currency": currency}, nil)
 	}
+	if month.Currency != "USD" && month.Currency != "" {
+		t.Errorf("a new period is in %q", month.Currency)
+	}
 	spend(400, "baht")
-	spend(201, "thb")
-	spend(400, "USD")
-	spend(201, "") // the web names none: the currency in use
+	spend(400, "THB") // a first spend does not turn the budget into another currency
+	spend(201, "usd")
+	spend(201, "") // the web names none: the organization's
 	var list struct {
 		Periods []struct {
 			Currency string  `json:"currency"`
@@ -77,7 +80,7 @@ func TestABudgetKeepsOneCurrency(t *testing.T) {
 		} `json:"periods"`
 	}
 	api.call(t, 200, "GET", "/api/v1/budget/periods", me.bearer, nil, &list)
-	if len(list.Periods) != 1 || list.Periods[0].Currency != "THB" || list.Periods[0].Spent != 2 {
+	if len(list.Periods) != 1 || list.Periods[0].Currency != "USD" || list.Periods[0].Spent != 2 {
 		t.Errorf("periods: %+v", list.Periods)
 	}
 }

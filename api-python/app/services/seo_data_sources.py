@@ -4,6 +4,7 @@ SEO Data Sources - Google Search Console; adapters for Ahrefs and SEMrush that a
 import os
 import logging
 from typing import Dict, Any, List, Optional
+from urllib.parse import urlsplit
 from datetime import datetime, timedelta
 from abc import ABC, abstractmethod
 import httpx
@@ -14,6 +15,10 @@ logger = logging.getLogger(__name__)
 class SEODatasourceError(Exception):
     """Custom exception for SEO data source errors"""
     pass
+
+
+class OtherSiteError(Exception):
+    """The asked domain is not the site that this source was set up for"""
 
 
 def _number(row: Dict[str, Any], name: str) -> Optional[float]:
@@ -74,8 +79,17 @@ class GoogleSearchConsoleDataSource(SEODataSource):
                 raise SEODatasourceError(f"Failed to initialize GSC: {e}")
         return self._service
     
+    def _property(self, domain: str) -> str:
+        """The one property of GSC_SITE_URL. The key may read more sites, and those are nobody's business here."""
+        site = (self.site_url or "").strip()
+        own = site.removeprefix("sc-domain:") if site.startswith("sc-domain:") else urlsplit(site).hostname or ""
+        if not own or domain.lower().removeprefix("www.") != own.lower().removeprefix("www."):
+            raise OtherSiteError(domain)
+        return site
+
     async def get_domain_metrics(self, domain: str) -> Dict[str, Any]:
         """Get domain metrics from GSC"""
+        site = self._property(domain)
         try:
             service = self._get_service()
             end_date = datetime.now()
@@ -89,7 +103,7 @@ class GoogleSearchConsoleDataSource(SEODataSource):
             }
             
             response = service.searchanalytics().query(
-                siteUrl=f"sc-domain:{domain}",
+                siteUrl=site,
                 body=request
             ).execute()
             
@@ -114,6 +128,7 @@ class GoogleSearchConsoleDataSource(SEODataSource):
     
     async def get_keywords(self, domain: str, limit: int = 50) -> List[Dict[str, Any]]:
         """Get top keywords from GSC"""
+        site = self._property(domain)
         try:
             service = self._get_service()
             end_date = datetime.now()
@@ -128,7 +143,7 @@ class GoogleSearchConsoleDataSource(SEODataSource):
             }
             
             response = service.searchanalytics().query(
-                siteUrl=f"sc-domain:{domain}",
+                siteUrl=site,
                 body=request
             ).execute()
             
@@ -153,6 +168,7 @@ class GoogleSearchConsoleDataSource(SEODataSource):
     
     async def get_ranking_positions(self, domain: str) -> List[Dict[str, Any]]:
         """Get average positions for pages"""
+        site = self._property(domain)
         try:
             service = self._get_service()
             end_date = datetime.now()
@@ -166,7 +182,7 @@ class GoogleSearchConsoleDataSource(SEODataSource):
             }
             
             response = service.searchanalytics().query(
-                siteUrl=f"sc-domain:{domain}",
+                siteUrl=site,
                 body=request
             ).execute()
             
@@ -479,7 +495,7 @@ class SEODataService:
     def _initialize_sources(self):
         """Initialize configured SEO data sources"""
         # Google Search Console
-        if os.getenv("GSC_CREDENTIALS_PATH"):
+        if os.getenv("GSC_CREDENTIALS_PATH") and os.getenv("GSC_SITE_URL"):
             try:
                 self.sources["google_search_console"] = GoogleSearchConsoleDataSource()
                 logger.info("Google Search Console source initialized")

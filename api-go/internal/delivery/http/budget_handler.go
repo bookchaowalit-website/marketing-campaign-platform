@@ -267,7 +267,7 @@ func (h *BudgetHandler) RecordTransaction(c *gin.Context) {
 		return
 	}
 
-	// Empty: the currency already in use.
+	// Empty: the organization's currency.
 	currency := strings.ToUpper(strings.TrimSpace(req.Currency))
 	if currency != "" && !currencyCode.MatchString(currency) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "currency must be a three-letter code such as USD"})

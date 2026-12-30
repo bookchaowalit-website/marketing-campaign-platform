@@ -193,7 +193,12 @@ func (s *SMSService) SendCampaign(ctx context.Context, orgID, id string) error {
 		if s.twilioClient != nil {
 			sid, cost, err := s.twilioClient.SendMessage(sub.Phone, message)
 			if err != nil {
-				record(logEntry.ID, "failed", "", err.Error())
+				// Twilio may have taken it: "pending" is never sent again.
+				status, reason := "failed", err.Error()
+				if !certainlyNotSent(err) {
+					status, reason = "pending", "It is not known whether this message went out, so it is not sent again: "+reason
+				}
+				record(logEntry.ID, status, "", reason)
 				failedCount++
 				continue
 			}

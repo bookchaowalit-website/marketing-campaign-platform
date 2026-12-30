@@ -3,7 +3,6 @@ package repository
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"time"
 
@@ -62,7 +61,7 @@ const periodColumns = `id, organization_id, name, period_type, start_date, end_d
 		t.allocation_id IN (SELECT a.id FROM budget_allocations a WHERE a.period_id = p.id)
 		OR (t.allocation_id IS NULL AND t.transaction_date::date BETWEEN p.start_date AND p.end_date))), 0),
 	status, COALESCE(notes, ''), created_by, created_at, updated_at,
-	COALESCE((SELECT t.currency FROM budget_transactions t WHERE t.organization_id = p.organization_id LIMIT 1), 'USD')`
+	(SELECT COALESCE(o.currency, 'USD') FROM organizations o WHERE o.id = p.organization_id)`
 
 func (r *budgetPeriodRepository) GetByID(ctx context.Context, organizationID, id string) (*domain.BudgetPeriod, error) {
 	query := `
@@ -364,31 +363,19 @@ func (r *budgetTransactionRepository) Create(ctx context.Context, txn *domain.Bu
 		vendor = *txn.Vendor
 	}
 
-	// An organization works in one currency, or the totals would add unlike money.
-	// The lock makes two first spends wait for each other.
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
+	// An organization works in its own currency, or the totals would add unlike money.
+	var own string
+	if err := r.db.QueryRowContext(ctx, `SELECT COALESCE(currency, 'USD') FROM organizations WHERE id = $1`, txn.OrganizationID).Scan(&own); err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, txn.OrganizationID); err != nil {
-		return err
+	if txn.Currency == "" {
+		txn.Currency = own
 	}
-	var used string
-	err = tx.QueryRowContext(ctx, `SELECT currency FROM budget_transactions WHERE organization_id = $1 LIMIT 1`, txn.OrganizationID).Scan(&used)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	switch {
-	case txn.Currency == "" && used != "":
-		txn.Currency = used
-	case txn.Currency == "":
-		txn.Currency = "USD"
-	case used != "" && used != txn.Currency:
-		return fmt.Errorf("%w: %s", domain.ErrOtherCurrency, used)
+	if txn.Currency != own {
+		return fmt.Errorf("%w: %s", domain.ErrOtherCurrency, own)
 	}
 
-	if _, err := tx.ExecContext(ctx, query,
+	_, err := r.db.ExecContext(ctx, query,
 		txn.ID,
 		txn.OrganizationID,
 		campaignID,
@@ -401,10 +388,8 @@ func (r *budgetTransactionRepository) Create(ctx context.Context, txn *domain.Bu
 		invoiceNumber,
 		vendor,
 		txn.CreatedAt,
-	); err != nil {
-		return err
-	}
-	return tx.Commit()
+	)
+	return err
 }
 
 func (r *budgetTransactionRepository) List(ctx context.Context, organizationID string, limit, offset int) ([]*domain.BudgetTransaction, error) {

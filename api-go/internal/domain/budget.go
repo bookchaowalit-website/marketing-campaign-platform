@@ -17,7 +17,7 @@ type BudgetPeriod struct {
 	TotalBudget    float64   `json:"total_budget"`
 	TotalAllocated float64   `json:"total_allocated"`
 	TotalSpent     float64   `json:"total_spent"`
-	Currency       string    `json:"currency"` // the one currency of the organization's spends
+	Currency       string    `json:"currency"` // the organization's
 	Status         string    `json:"status"`   // draft, approved, active, closed
 	Notes          string    `json:"notes,omitempty"`
 	CreatedBy      *string   `json:"created_by,omitempty"`

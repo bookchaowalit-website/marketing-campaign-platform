@@ -41,7 +41,10 @@ docker/prod.sh check                         # says what is missing
 | Name | Needed | What it is |
 |---|---|---|
 | `GSC_CREDENTIALS_PATH` | no | Full path on this machine to the key file (JSON) of a Google service account that may read the site in Search Console. The file must be readable by user 10001 of the `api-python` container and is mounted read-only. Empty: the source is off (not tried) |
-| `GSC_SITE_URL` | with it | The property as Search Console names it, such as `https://example.com/` or `sc-domain:example.com` |
+| `GSC_SITE_URL` | with it | The property as Search Console names it, such as `https://example.com/` or `sc-domain:example.com`. Only this site can be read, and only by accounts with the admin role |
+
+Budgets are kept in the currency of the organization, USD at sign-up. Another one is set once, before
+the first spend (not tried): `UPDATE organizations SET currency = 'THB' WHERE id = '...'`.
 
 Ahrefs and Semrush are not available yet and the production file passes no keys for them: the
 Ahrefs adapter calls the retired API v2 and the Semrush adapter sends wrong parameters. Lines for

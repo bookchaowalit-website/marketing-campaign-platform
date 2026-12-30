@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 
 	"github.com/aws/aws-sdk-go/aws/awserr"
 )
@@ -14,6 +15,12 @@ var errNotSent = errors.New("the mail was not sent")
 
 func notSent(err error) error { return fmt.Errorf("%w: %w", errNotSent, err) }
 
+// refusal is true for an answer that says no to the message. A 5xx or a timeout
+// may come from a gateway behind which the message was taken.
+func refusal(status int) bool {
+	return status >= 400 && status < 500 && status != http.StatusRequestTimeout
+}
+
 // certainlyNotSent is false whenever the provider may have taken the message.
 func certainlyNotSent(err error) bool {
 	var op *net.OpError
@@ -23,7 +30,7 @@ func certainlyNotSent(err error) bool {
 // sesError marks the SES failures that leave no doubt.
 func sesError(err error) error {
 	var answer awserr.RequestFailure
-	if errors.As(err, &answer) && answer.StatusCode() >= 300 {
+	if errors.As(err, &answer) && refusal(answer.StatusCode()) {
 		return notSent(err)
 	}
 	var failure awserr.Error
