@@ -6,7 +6,7 @@
 
 ## Build
 
-Needs Node.js 20.9 or newer (Next.js), Go, and Docker for the database.
+Needs Node.js 20.19 or newer on the 20 line, or 22.12 or newer (`@sentry/nextjs`), Go, and Docker for the database.
 
 ```bash
 npm ci                 # root: installs concurrently (used by `npm run dev`)
@@ -95,9 +95,10 @@ Known gaps, so nobody loses time on them:
    - The `.env` files do not set your shell. Set `DATABASE_URL` in the shell and
      check that it names the database you mean:
      `psql "${DATABASE_URL:?not set}" -c 'select current_database(), inet_server_addr()'`
-   - Count the migrations that the previous tag does not have
-     (`git diff --name-only <previous-tag> -- api-go/migrations`) and use that number
-     as `N` below. Stop if one of them has no down file.
+   - List the migrations that the previous tag does not have, one line each
+     (a migration has an up and a down file, so count only the up files):
+     `git diff --name-only --diff-filter=A <previous-tag> -- 'api-go/migrations/*.up.sql'`.
+     The number of lines is `N` below. Stop if one of them has no down file.
    - Back up to a new file and, only when that worked, undo them:
 
      ```bash
@@ -114,7 +115,8 @@ Known gaps, so nobody loses time on them:
    volume at `/var/libgresql/data` (not Postgres's data folder), so it does not
    keep the data and starts on a fresh, re-initialised database.
 3. Re-run the health checks above for web, api-go and the database in use.
-   Each must return the expected result.
+   Each must return the expected result. They do not read any table, so also log in
+   once on the web app with a test account: login fails when the schema does not fit.
 
 ## Owner
 
