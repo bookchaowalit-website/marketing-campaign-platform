@@ -38,6 +38,11 @@ docker/prod.sh check                         # says what is missing
 | `SHOPEE_PARTNER_ID`, `SHOPEE_PARTNER_KEY`, `SHOPEE_REDIRECT_URL` | no | Shopee affiliate account; off without ID and key (not tried) |
 | `TIKTOK_APP_ID`, `TIKTOK_APP_SECRET`, `TIKTOK_REDIRECT_URL` | no | TikTok Shop affiliate account; off without ID and secret (not tried) |
 
+| Name | Needed | What it is |
+|---|---|---|
+| `GSC_CREDENTIALS_PATH` | no | Full path on this machine to the key file (JSON) of a Google service account that may read the site in Search Console. The file must be readable by user 10001 of the `api-python` container and is mounted read-only. Empty: the source is off (not tried) |
+| `GSC_SITE_URL` | with it | The property as Search Console names it, such as `https://example.com/` or `sc-domain:example.com` |
+
 Ahrefs and Semrush are not available yet and the production file passes no keys for them: the
 Ahrefs adapter calls the retired API v2 and the Semrush adapter sends wrong parameters. Lines for
 them in `prod.env` do nothing.
@@ -56,6 +61,9 @@ docker/prod.sh down      # the data stays in the volume marketing-campaign_db_da
   and the APIs have no port on the machine.
 - `migrate` runs first and exits with 0. If it fails the APIs do not start: read
   `docker/prod.sh logs migrate`. A failed migration leaves nothing behind; correct it and start again.
+- A mail campaign in which some mails went out and some were refused is `sent`; the refused ones are
+  errors on the send records. A mail that may or may not have left (the connection dropped) is never
+  sent again and is not counted as sent.
 - Health: `curl -fsS http://127.0.0.1:3000/api/health`. It and `/health` of both APIs say that the
   program runs, not that it reaches the database. To check everything, sign in and open Campaigns.
 - Never add `--volumes` to `down`: it deletes the database.

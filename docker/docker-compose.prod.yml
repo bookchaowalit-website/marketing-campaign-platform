@@ -111,8 +111,15 @@ services:
       JWT_SECRET: ${JWT_SECRET:?missing in the env file}
       GO_API_URL: http://api-go:8080
       GRPC_SERVER_URL: api-go:9090
+      # Google Search Console, optional. GSC_CREDENTIALS_PATH in the env file is the key file on
+      # this machine; the container gets it read-only. Without it /dev/null is mounted and the
+      # setting stays empty, so the source is off.
+      GSC_SITE_URL: ${GSC_SITE_URL:-}
+      GSC_CREDENTIALS_PATH: ${GSC_CREDENTIALS_PATH:+/run/gsc-credentials.json}
       DEBUG: "false"
       LOG_LEVEL: info
+    volumes:
+      - ${GSC_CREDENTIALS_PATH:-/dev/null}:/run/gsc-credentials.json:ro
     depends_on:
       db: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }
