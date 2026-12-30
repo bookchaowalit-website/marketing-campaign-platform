@@ -60,7 +60,7 @@ npm run dev:go                 # another terminal
 The three steps are one command on purpose: the migrations run only when this new container started and answers,
 so another Postgres on port 5432 is never changed. If the container name is taken (also after a failed first try), run
 `docker start marketing-saas-db-empty`, wait until it answers and then run `make -C api-go migrate-up`. Use a local Docker,
-not a remote context: the migrations go to port 5432 of this machine. If the database is not ready after 30 seconds, look at `docker logs marketing-saas-db-empty`;
+not a remote context, and stop any other Postgres on port 5432 first: the migrations go to `localhost:5432` of this machine. If the database is not ready after 30 seconds, look at `docker logs marketing-saas-db-empty`;
 port 5432 may be in use by the other database (`npm run docker:down` stops it).
 
 Known gaps, so nobody loses time on them:
@@ -85,6 +85,12 @@ Known gaps, so nobody loses time on them:
 | db (empty, `docker run`) | `docker exec marketing-saas-db-empty pg_isready -h 127.0.0.1 -U postgres` | `accepting connections` |
 
 ## Rollback
+
+**Never roll back to a version before `017_tenant_isolation` (commit `1a95dc6`) when the database holds real
+data.** That older code does not check which organization a record belongs to, so one customer could read and change
+another customer's records. No health check shows this. Fix forward instead, or keep the app stopped until a fix is
+ready. To test a version: `git merge-base --is-ancestor 1a95dc6 <previous-tag> && echo allowed`; go on only when it
+prints `allowed`.
 
 1. Undo a migration only when the old app cannot run on the new schema; new
    migrations should stay backward-compatible, so this step is usually skipped.
@@ -116,14 +122,14 @@ Known gaps, so nobody loses time on them:
    real data.
 2. Roll back the app and keep the existing database: redeploy the previous
    container image or git tag/commit (locally: `git checkout <previous-tag>`,
-   then start web and api-go again against the same database).
+   `npm ci && (cd web && npm ci)`, then start web and api-go again against the same database).
    Do not use `npm run docker:full` for this: its `db` service mounts the
    volume at `/var/libgresql/data` (not Postgres's data folder), so it does not
    keep the data and starts on a fresh, re-initialised database.
 3. Re-run the health checks above for web, api-go and the database in use.
    Each must return the expected result. They do not read any table, so also log in
    once on the web app with a test account and, for each table changed since the previous tag
-   (undone or kept), write one record through the web app or the API that owns it, with that API
+   that still exists, write one record through the web app or the API that owns it, with that API
    running: a column that the old version does not know fails only on a write.
 
 ## Owner
