@@ -457,10 +457,8 @@ func (r *smsCampaignRepository) UpdateStatus(orgID, id, status string) error {
 func (r *smsCampaignRepository) UpdateSendStats(orgID, id string, sentCount, deliveredCount, failedCount int, cost float64) error {
 	now := time.Now()
 	status := "sent"
-	if failedCount > 0 && sentCount == failedCount {
+	if sentCount == 0 {
 		status = "failed"
-	} else if failedCount > 0 {
-		status = "sent"
 	}
 	result, err := r.db.Exec(`
 		UPDATE sms_campaigns SET status=$1, sent_count=$2, delivered_count=$3,

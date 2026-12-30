@@ -301,6 +301,9 @@ func NewRouter(db *sql.DB) *Router {
 			// Dashboard
 			protected.GET("/dashboard", dashboardHandler.GetOverview)
 
+			// What happened to the campaigns of the signed-in person
+			NewNotificationHandler(service.NewNotificationService(db)).register(protected)
+
 			// Campaigns (legacy)
 			campaigns := protected.Group("/campaigns")
 			{

@@ -237,6 +237,7 @@ func (api *isolationAPI) newTenant(t *testing.T, name string) *tenant {
 	later := now.AddDate(0, 1, 0)
 	add := func(key, table string, values row) string { return api.insert(t, x, key, table, values) }
 
+	add("notification", "notifications", row{"user_id": x.user, "type": "sent", "link": "/sms"})
 	campaign := add("campaign", "campaigns", row{"user_id": x.user, "type": "Email", "status": "active", "budget": 100, "spent": 40, "clicks": 10, "conversions": 2, "start_date": now})
 	add("ab-test", "ab_tests", row{"user_id": x.user, "campaign_id": campaign, "variant": "A", "status": "draft", "start_date": now})
 	group := add("group", "campaign_groups", row{"objective": "awareness"})

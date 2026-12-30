@@ -50,6 +50,11 @@ var routeCases = map[string]routeCase{
 
 	"GET /api/v1/dashboard": {aggregate: true},
 
+	"GET /api/v1/notifications":              {list: true},
+	"GET /api/v1/notifications/unread-count": {aggregate: true},
+	"POST /api/v1/notifications/:id/read":    {path: "/notifications/{notification}/read"},
+	"POST /api/v1/notifications/read-all":    {keeps: "notifications"},
+
 	"GET /api/v1/campaigns":               {list: true},
 	"GET /api/v1/campaigns/:id":           {path: "/campaigns/{campaign}"},
 	"POST /api/v1/campaigns":              {body: map[string]any{"name": "New", "type": "Email", "budget": 10, "start_date": "2026-11-01"}, creates: "campaigns"},
@@ -413,6 +418,7 @@ func (api *isolationAPI) checkAggregate(t *testing.T, method, route string) {
 	api.exec(t, `UPDATE campaigns SET spent = 999 WHERE id = $1`, alpha.ids["campaign"])
 	api.exec(t, `UPDATE affiliates SET total_clicks = 999 WHERE id = $1`, alpha.ids["affiliate"])
 	api.insert(t, alpha, "extra", "landing_page_leads", row{"page_id": alpha.ids["page"]})
+	api.insert(t, alpha, "extra-notification", "notifications", row{"user_id": alpha.user, "type": "sent", "link": "/sms"})
 
 	after := api.request(t, method, route, beta.bearer, nil)
 	other := api.request(t, method, route, alpha.bearer, nil)

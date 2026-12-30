@@ -71,6 +71,23 @@ func TestNobodyBecomesConsentedByMigration(t *testing.T) {
 	r.want(want, states)
 }
 
+func TestNotificationMigrationGoesDownAndUp(t *testing.T) {
+	r := rules{t, OpenEmpty(t)}
+	Migrate(t, r.db, "", "022")
+	org, user := uuid.NewString(), uuid.NewString()
+	r.exec(`INSERT INTO organizations (id, name, slug) VALUES ($1, 'One', 'one')`, org)
+	r.exec(`INSERT INTO users (id, email, password_hash, full_name) VALUES ($1::uuid, 'one@example.test', $1::text, 'One')`, user)
+	r.exec(`INSERT INTO organization_members (organization_id, user_id, role) VALUES ($1, $2, 'owner')`, org, user)
+	r.exec(`INSERT INTO email_campaigns (organization_id, name, subject) VALUES ($1, 'News', 'Hello')`, org)
+	Apply(t, r.db, "023_notifications.up.sql")
+	r.want("0", `SELECT COUNT(*) FROM notifications`)
+	r.again("023_notifications")
+	r.exec(`UPDATE email_campaigns SET status = 'awaiting_approval', submitted_by = $1, submitted_at = NOW()`, user)
+	r.want("Email campaign waits for approval News", `SELECT title || ' ' || message FROM notifications`)
+	Apply(t, r.db, "023_notifications.down.sql")
+	r.exec(`UPDATE email_campaigns SET status = 'draft'`)
+}
+
 func TestApprovalMigrationKeepsWhatWasThere(t *testing.T) {
 	r := rules{t, OpenEmpty(t)}
 	Migrate(t, r.db, "", "021")
