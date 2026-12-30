@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"database/sql"
 	"log"
 	"os"
@@ -160,8 +161,14 @@ func NewRouter(db *sql.DB) *Router {
 	// Initialize unified campaign handler
 	unifiedCampaignRepo := repository.NewUnifiedCampaignRepository(db)
 	campaignApprovals := service.NewCampaignApprovalService(db)
+	if err := service.RecoverAfterRestart(context.Background(), db); err != nil {
+		log.Fatalf("Failed to settle what the last run left half done: %v", err)
+	}
 	if socialPublishService != nil {
 		campaignApprovals.AfterApproval(service.SocialPublishApproval, socialPublishService.StartTimer)
+		if err := socialPublishService.ResumeTimers(context.Background()); err != nil {
+			log.Fatalf("Failed to plan the approved posts again: %v", err)
+		}
 	}
 	campaignApprovalHandler := NewCampaignApprovalHandler(campaignApprovals)
 	unifiedCampaignSvc := service.NewUnifiedCampaignService(unifiedCampaignRepo, campaignApprovals)
@@ -234,7 +241,8 @@ func NewRouter(db *sql.DB) *Router {
 
 	// Set up Gin
 	gin.SetMode(gin.ReleaseMode)
-	engine := gin.Default()
+	engine := gin.New()
+	engine.Use(gin.LoggerWithFormatter(logLine), gin.Recovery())
 
 	// Set up CORS
 	engine.Use(func(c *gin.Context) {

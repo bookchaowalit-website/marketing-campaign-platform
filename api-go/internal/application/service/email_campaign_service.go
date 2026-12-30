@@ -94,7 +94,6 @@ func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, orgID, cam
 	ctx = context.WithoutCancel(ctx)
 
 	// Send emails and create email_sends records
-	sentCount := 0
 	failedCount := 0
 
 	for _, sub := range subscribers {
@@ -131,7 +130,6 @@ func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, orgID, cam
 		s.db.ExecContext(ctx, `
 			UPDATE email_sends SET status = 'sent', sent_at = NOW() WHERE id = $1
 		`, sendID)
-		sentCount++
 
 		// Create sent event
 		s.db.ExecContext(ctx, `
@@ -140,17 +138,14 @@ func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, orgID, cam
 		`, campaign.OrganizationID, campaignID, sub.id, sub.email)
 	}
 
-	// Update campaign status and stats
-	status := "sent"
-	if sentCount == 0 {
-		status = "failed"
-	}
-
-	_, err = s.db.ExecContext(ctx, `
-		UPDATE email_campaigns
-		SET status = $1, sent_count = $2, sent_at = NOW(), updated_at = NOW()
-		WHERE id = $3
-	`, status, sentCount, campaignID)
+	// Update campaign status and stats. Mails of an earlier, interrupted try count too.
+	var status string
+	err = s.db.QueryRowContext(ctx, `
+		UPDATE email_campaigns c
+		SET status = CASE WHEN n.sent > 0 THEN 'sent' ELSE 'failed' END, sent_count = n.sent, sent_at = NOW(), updated_at = NOW()
+		FROM (SELECT COUNT(*) AS sent FROM email_sends WHERE campaign_id = $1 AND sent_at IS NOT NULL) n
+		WHERE c.id = $1 RETURNING c.status
+	`, campaignID).Scan(&status)
 	if err != nil {
 		return fmt.Errorf("failed to update campaign stats: %w", err)
 	}

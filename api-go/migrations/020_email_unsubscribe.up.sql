@@ -27,6 +27,18 @@ CREATE TRIGGER remember_email_suppression
     FOR EACH ROW WHEN (NEW.status IN ('unsubscribed', 'complained'))
     EXECUTE FUNCTION remember_email_suppression();
 
+-- Earlier versions wrote a spam complaint only on the mail and left the person active.
+UPDATE email_subscribers p SET status = CASE WHEN m.complained THEN 'complained' ELSE 'unsubscribed' END,
+    unsubscribed_at = COALESCE(p.unsubscribed_at, m.at)
+FROM (
+    SELECT subscriber_id, BOOL_OR(complained_at IS NOT NULL OR status = 'complained') AS complained,
+        MIN(COALESCE(complained_at, unsubscribed_at, created_at)) AS at
+    FROM email_sends
+    WHERE complained_at IS NOT NULL OR unsubscribed_at IS NOT NULL OR status IN ('complained', 'unsubscribed')
+    GROUP BY subscriber_id
+) m
+WHERE m.subscriber_id = p.id AND p.status NOT IN ('unsubscribed', 'complained');
+
 INSERT INTO email_suppressions (organization_id, email, reason)
 SELECT DISTINCT ON (organization_id, LOWER(BTRIM(email))) organization_id, LOWER(BTRIM(email)), status
 FROM email_subscribers
