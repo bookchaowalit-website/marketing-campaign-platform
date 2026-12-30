@@ -1,4 +1,5 @@
 """Authentication middleware and utilities for Python API."""
+import hashlib
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 import jwt
@@ -65,6 +66,7 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
         "email": payload.get("email"),
         "role": payload.get("role"),
         "version": payload.get("ver", 0),
+        "token_hash": hashlib.sha256(token.encode()).hexdigest(),
     }
 
 
@@ -92,10 +94,15 @@ def get_current_organization_id(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # Same rule as the Go API: a new password or a switched-off account ends the token at once.
+    # Same rule as the Go API: signing out, a new password or a switched-off account ends the token at once.
     current = db.execute(
-        text("SELECT 1 FROM users WHERE id = CAST(:user_id AS uuid) AND is_active AND token_version = :version"),
-        {"user_id": str(user_uuid), "version": current_user["version"]},
+        text(
+            """
+            SELECT 1 FROM users WHERE id = CAST(:user_id AS uuid) AND is_active AND token_version = :version
+                AND NOT EXISTS (SELECT 1 FROM token_blacklist WHERE token_hash = :token_hash AND expires_at > NOW())
+            """
+        ),
+        {"user_id": str(user_uuid), "version": current_user["version"], "token_hash": current_user["token_hash"]},
     ).scalar()
     if current is None:
         raise HTTPException(
