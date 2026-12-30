@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"context"
 	"time"
 )
 
@@ -104,6 +105,12 @@ type SMSSubscriberRepository interface {
 	Update(s *SMSSubscriber) error
 	Delete(orgID, id string) error
 	OptOut(orgID, id string, reason string) error
+	// OptOutCode gives the code of an active subscriber's link, and stores fresh as
+	// the code when there is none. Somebody who left is ErrNotFound.
+	OptOutCode(orgID, id, fresh string) (string, error)
+	// OptedOutByCode and OptOutByCode serve the person who opened the link.
+	OptedOutByCode(ctx context.Context, code string) (bool, error)
+	OptOutByCode(ctx context.Context, code string) error
 }
 
 type SMSCampaignRepository interface {

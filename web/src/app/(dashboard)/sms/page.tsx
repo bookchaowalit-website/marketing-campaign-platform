@@ -484,7 +484,7 @@ export default function SMSPage() {
               rows={4}
               value={campaignForm.message}
               onChange={(e) => setCampaignForm({ ...campaignForm, message: e.target.value })}
-              helperText="Supports variables: {{first_name}}, {{last_name}}"
+              helperText="Supports variables: {{first_name}}, {{last_name}}. A link to stop the messages is added at the end."
             />
             <TextField
               label="Planned budget"

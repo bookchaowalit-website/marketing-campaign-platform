@@ -1,6 +1,7 @@
 // The way of a new customer through the running platform: web, Go API, Python API and PostgreSQL.
 import {
-  account, callApi, capture, expect, expectNoSidewaysScroll, makeAdmin, openPage, resume, session, signIn, signUp, submitSignIn, test, type Session,
+  account, callApi, capture, expect, expectNoSidewaysScroll, makeAdmin, openPage, resume, session, signIn, signUp, submitSignIn, test,
+  waitForSignInLimit, type Session,
 } from './support'
 
 test.describe.configure({ mode: 'serial' })
@@ -162,6 +163,24 @@ test('a made-up unsubscribe link says so and changes nothing', async ({ page, al
   await page.goto('/unsubscribe?token=not-a-link')
   await expect(page.getByText('This unsubscribe link is not valid.')).toBeVisible()
   await capture(page, 'unsubscribe-invalid')
+})
+
+test('a made-up link of an SMS says so', async ({ page, allowError }) => {
+  allowError(/status of 40[04] .*sms\/stop/)
+  await page.goto('/stop/not-a-link')
+  await expect(page.getByText('This unsubscribe link is not valid.')).toBeVisible()
+  await expect(page.getByText('Open the link in the message again')).toBeVisible()
+  await capture(page, 'stop-invalid')
+})
+
+test('the button to confirm an address refuses a made-up link', async ({ page, allowError }) => {
+  allowError(/status of 400 .*verify-email/)
+  await waitForSignInLimit()
+  await page.goto('/verify-email?token=not-a-link')
+  await expect(page.getByRole('button', { name: 'Confirm this address' })).toBeVisible()
+  await capture(page, 'verify-email-button')
+  await page.getByRole('button', { name: 'Confirm this address' }).click()
+  await expect(page.getByText('Invalid or expired verification token')).toBeVisible()
 })
 
 const pages = [

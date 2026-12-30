@@ -73,6 +73,9 @@ docker/prod.sh down      # the data stays in the volume marketing-campaign_db_da
   must write the caller's address into `X-Forwarded-For`, last; Caddy and nginx's
   `$proxy_add_x_forwarded_for` do. With a CDN before it, set the header to the visitor address that the
   CDN gives instead: otherwise all visitors of one CDN machine share a limit.
+- Every SMS ends with `Stop: <FRONTEND_URL>/stop/<code>`, about 40 characters and the length of the
+  address: it can make a message count as one more part. Nothing is sent without a public address.
+  Replies such as STOP are not read here; Twilio handles those by itself where it offers that.
 - An SMS campaign that ended without a confirmed message says so in its notice and on the SMS page.
 - Never add `--volumes` to `down`: it deletes the database.
 

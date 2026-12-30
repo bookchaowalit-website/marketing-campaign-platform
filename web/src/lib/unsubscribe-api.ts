@@ -1,10 +1,10 @@
-// The unsubscribe link of a mail. The visitor has no account, so this does not
+// The unsubscribe link of a mail or an SMS. The visitor has no account, so this does not
 // use the client that adds a login and sends people to the login page.
 
 export class LinkNotValidError extends Error {}
 
-async function call(method: 'GET' | 'POST', token: string): Promise<{ unsubscribed: boolean }> {
-  const response = await fetch(`/api/go/v1/email/unsubscribe?token=${encodeURIComponent(token)}`, {
+async function call(method: 'GET' | 'POST', address: string): Promise<{ unsubscribed: boolean }> {
+  const response = await fetch(address, {
     method,
     headers: { Accept: 'application/json' },
     cache: 'no-store',
@@ -14,5 +14,10 @@ async function call(method: 'GET' | 'POST', token: string): Promise<{ unsubscrib
   return response.json()
 }
 
-export const checkUnsubscribe = (token: string) => call('GET', token)
-export const unsubscribe = (token: string) => call('POST', token)
+const mail = (token: string) => `/api/go/v1/email/unsubscribe?token=${encodeURIComponent(token)}`
+const sms = (code: string) => `/api/go/v1/sms/stop?code=${encodeURIComponent(code)}`
+
+export const checkUnsubscribe = (token: string) => call('GET', mail(token))
+export const unsubscribe = (token: string) => call('POST', mail(token))
+export const checkStop = (code: string) => call('GET', sms(code))
+export const stopSMS = (code: string) => call('POST', sms(code))

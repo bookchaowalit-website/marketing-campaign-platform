@@ -138,6 +138,10 @@ func (s *SMSService) SendCampaign(ctx context.Context, orgID, id string) error {
 		return err
 	}
 
+	if err := checkStopLink(); err != nil {
+		return err
+	}
+
 	// Only one request gets the campaign, and only while it is still approved.
 	// What it returns is what was approved.
 	campaign, err = s.campaignRepo.StartSending(orgID, id)
@@ -172,6 +176,18 @@ func (s *SMSService) SendCampaign(ctx context.Context, orgID, id string) error {
 	}
 
 	for _, sub := range subscribers {
+		message := replaceTemplateVar(campaign.MessageTemplate, "first_name", sub.FirstName)
+		message = replaceTemplateVar(message, "last_name", sub.LastName)
+		message, err := s.withStopLink(orgID, sub.ID, message)
+		if errors.Is(err, domain.ErrNotFound) {
+			continue // left since the list was read
+		}
+		if err != nil {
+			log.Printf("SMS campaign %s: a message was not sent, its stop link was not made: %v", id, err)
+			failedCount++
+			continue
+		}
+
 		logEntry := &domain.SMSLog{
 			CampaignID:   id,
 			SubscriberID: &sub.ID,
@@ -183,11 +199,6 @@ func (s *SMSService) SendCampaign(ctx context.Context, orgID, id string) error {
 			failedCount++
 			continue
 		}
-
-		// Replace template variables
-		message := campaign.MessageTemplate
-		message = replaceTemplateVar(message, "first_name", sub.FirstName)
-		message = replaceTemplateVar(message, "last_name", sub.LastName)
 
 		// Send via Twilio
 		if s.twilioClient != nil {

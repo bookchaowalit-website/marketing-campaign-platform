@@ -436,6 +436,8 @@ func NewRouter(db *sql.DB) *Router {
 			// the one-click requests of many people from a few addresses.
 			v1.GET("/email/unsubscribe", emailCampaignHandler.UnsubscribePage)
 			v1.POST("/email/unsubscribe", emailCampaignHandler.Unsubscribe)
+			v1.GET("/sms/stop", smsHandler.StopState)
+			v1.POST("/sms/stop", smsHandler.Stop)
 
 			// Social Media (Legacy - marketing_features_handler)
 			social := protected.Group("/social")
