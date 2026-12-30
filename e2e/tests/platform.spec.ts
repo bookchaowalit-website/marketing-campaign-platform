@@ -1,7 +1,6 @@
 // The way of a new customer through the running platform: web, Go API, Python API and PostgreSQL.
 import {
-  account, callApi, capture, expect, expectNoSidewaysScroll, makeAdmin, openPage, resume, session, signIn, signUp, submitSignIn, test,
-  waitForSignInLimit, type Session,
+  account, callApi, capture, expect, expectNoSidewaysScroll, makeAdmin, openPage, resume, session, signIn, signUp, submitSignIn, test, type Session,
 } from './support'
 
 test.describe.configure({ mode: 'serial' })
@@ -173,11 +172,11 @@ test('a made-up link of an SMS says so', async ({ page, allowError }) => {
   await capture(page, 'stop-invalid')
 })
 
-test('the button to confirm an address refuses a made-up link', async ({ page, allowError }) => {
+test('the button to confirm an address shows a refusal', async ({ page, allowError }) => {
   allowError(/status of 400 .*verify-email/)
-  await waitForSignInLimit()
+  // Answered here, as the API does: a real call would use up the sign-in limit of the other tests.
+  await page.route('**/auth/verify-email', (route) => route.fulfill({ status: 400, json: { error: 'Invalid or expired verification token' } }))
   await page.goto('/verify-email?token=not-a-link')
-  await expect(page.getByRole('button', { name: 'Confirm this address' })).toBeVisible()
   await capture(page, 'verify-email-button')
   await page.getByRole('button', { name: 'Confirm this address' }).click()
   await expect(page.getByText('Invalid or expired verification token')).toBeVisible()

@@ -112,3 +112,29 @@ func TestARefusedMessageIsStoredAsFailed(t *testing.T) {
 		t.Errorf("after a restart the campaign is %s", got)
 	}
 }
+
+func TestAMessageLeavesRoomForItsStopLink(t *testing.T) {
+	sms := NewSMSService(nil, nil, nil, nil, nil)
+	long := &domain.SMSCampaign{MessageTemplate: strings.Repeat("ก", longestSMS+1)}
+	if err := sms.CreateCampaign(context.Background(), long); !errors.Is(err, domain.ErrInvalidCampaign) {
+		t.Errorf("create: %v", err)
+	}
+	if _, err := sms.UpdateCampaign(context.Background(), long); !errors.Is(err, domain.ErrInvalidCampaign) {
+		t.Errorf("update: %v", err)
+	}
+	t.Setenv("FRONTEND_URL", "https://app.example?source=sms")
+	if checkStopLink() == nil {
+		t.Error("an address with a query was accepted")
+	}
+}
+
+func TestOnePhoneIsWrittenOneWay(t *testing.T) {
+	for written, want := range map[string]string{
+		"+66 81-234 5678": "+66812345678", "+1 (415) 555-0100": "+14155550100",
+		"4155550100": "", "0812345678": "", "+0812345678": "", "+66": "", "+66abc12345": "",
+	} {
+		if got, ok := domain.PhoneNumber(written); ok != (want != "") || ok && got != want {
+			t.Errorf("%q became %q, %v", written, got, ok)
+		}
+	}
+}

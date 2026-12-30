@@ -87,7 +87,7 @@ export default function SMSPage() {
       setSubscriberForm({ phone: '', first_name: '', last_name: '', list_id: '' })
       toast.success('Subscriber added successfully')
     },
-    onError: () => toast.error('Failed to add subscriber'),
+    onError: (error) => toast.error(serverMessage(error, 'Failed to add subscriber')),
   })
 
   const closeCampaign = () => {
@@ -415,6 +415,7 @@ export default function SMSPage() {
               label="Phone Number"
               fullWidth
               value={subscriberForm.phone}
+              helperText="With the country code, for example +66 81 234 5678"
               onChange={(e) => setSubscriberForm({ ...subscriberForm, phone: e.target.value })}
             />
             <TextField

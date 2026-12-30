@@ -319,7 +319,7 @@ func (r *smsSubscriberRepository) OptOutByCode(ctx context.Context, code string)
 			WHERE id = (SELECT list_id FROM person)
 		)
 		UPDATE sms_campaigns SET opt_out_count = COALESCE(opt_out_count, 0) + 1 WHERE id = (
-			SELECT campaign_id FROM sms_logs WHERE subscriber_id = (SELECT id FROM person) ORDER BY created_at DESC LIMIT 1)
+			SELECT campaign_id FROM sms_logs WHERE subscriber_id = (SELECT id FROM person) AND status <> 'failed' ORDER BY created_at DESC LIMIT 1)
 	`, code)
 	return err
 }

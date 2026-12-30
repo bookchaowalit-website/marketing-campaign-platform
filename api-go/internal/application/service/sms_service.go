@@ -98,6 +98,9 @@ func (s *SMSService) CreateCampaign(ctx context.Context, c *domain.SMSCampaign) 
 	if err := checkBudget(c.PlannedBudget); err != nil {
 		return err
 	}
+	if err := checkSMSLength(c.MessageTemplate); err != nil {
+		return err
+	}
 	c.Status = "draft"
 	return s.campaignRepo.Create(c)
 }
@@ -106,6 +109,9 @@ func (s *SMSService) CreateCampaign(ctx context.Context, c *domain.SMSCampaign) 
 // it to draft when the message, the list, the time or the budget changed.
 func (s *SMSService) UpdateCampaign(ctx context.Context, c *domain.SMSCampaign) (*domain.SMSCampaign, error) {
 	if err := checkBudget(c.PlannedBudget); err != nil {
+		return nil, err
+	}
+	if err := checkSMSLength(c.MessageTemplate); err != nil {
 		return nil, err
 	}
 	if err := s.campaignRepo.UpdateContent(c); err != nil {

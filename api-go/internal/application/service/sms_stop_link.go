@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
 )
@@ -13,9 +14,19 @@ import (
 // An SMS is paid by length, so its link holds a short random code and not the
 // long signed text of the mails.
 
+// longestSMS leaves room for the link: Twilio refuses more than 1600 characters.
+const longestSMS = 1400
+
+func checkSMSLength(message string) error {
+	if utf8.RuneCountInString(message) > longestSMS {
+		return fmt.Errorf("%w: the message may have %d characters at most", domain.ErrInvalidCampaign, longestSMS)
+	}
+	return nil
+}
+
 // checkStopLink tells whether the link can be made, before a campaign starts.
 func checkStopLink() error {
-	if err := domain.CheckPublicURL(publicBase()); err != nil {
+	if err := checkPublicBase(); err != nil {
 		return fmt.Errorf("the link to stop messages cannot be made: FRONTEND_URL: %w", err)
 	}
 	return nil
