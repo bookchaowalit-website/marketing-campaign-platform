@@ -1,30 +1,23 @@
-#!/bin/bash
-# Generate Python gRPC stubs from protobuf definitions
+#!/usr/bin/env bash
+# Generate app/grpc_client from packages/grpc-protos/marketing.proto. The API imports it when it
+# starts, and it is not in git. Works from any folder; PYTHON picks the interpreter with grpcio-tools.
+set -euo pipefail
 
-set -e
+api=$(cd "$(dirname "$0")/.." && pwd)
+protos="$api/../packages/grpc-protos"
+output="$api/app/grpc_client"
 
-PROTO_DIR="../../packages/grpc-protos"
-OUTPUT_DIR="./app/grpc_client"
+mkdir -p "$output"
+"${PYTHON:-python3}" -m grpc_tools.protoc -I"$protos" --python_out="$output" --grpc_python_out="$output" "$protos/marketing.proto"
 
-# Create output directory
-mkdir -p "$OUTPUT_DIR"
+# protoc writes "import marketing_pb2", which only works for a module at the top level.
+sed -i.bak 's/^import marketing_pb2 /from app.grpc_client import marketing_pb2 /' "$output/marketing_pb2_grpc.py"
+rm -f "$output/marketing_pb2_grpc.py.bak"
 
-echo "Generating Python gRPC stubs..."
-
-# Generate Python gRPC stubs
-python -m grpc_tools.protoc \
-    -I="$PROTO_DIR" \
-    --python_out="$OUTPUT_DIR" \
-    --grpc_python_out="$OUTPUT_DIR" \
-    --pyi_out="$OUTPUT_DIR" \
-    "$PROTO_DIR/marketing.proto"
-
-# Rename generated files to match imports
-cd "$OUTPUT_DIR"
-if [ -f "marketing_pb2.py" ]; then
-    mv marketing_pb2.py marketing_pb2.pyi.bak 2>/dev/null || true
-fi
-
-echo "gRPC stubs generated successfully in $OUTPUT_DIR"
-echo "Generated files:"
-ls -la "$OUTPUT_DIR"/*.py 2>/dev/null || echo "No .py files found"
+# One proto file holds every service, while the API imports one module per area.
+: >"$output/__init__.py"
+for area in campaign analytics competitor; do
+  echo "from app.grpc_client.marketing_pb2 import *  # noqa: F401,F403" >"$output/${area}_pb2.py"
+  echo "from app.grpc_client.marketing_pb2_grpc import *  # noqa: F401,F403" >"$output/${area}_pb2_grpc.py"
+done
+echo "generated $output"
