@@ -75,9 +75,9 @@ export default function SEOPage() {
           value={domainInput}
           onChange={(e) => setDomainInput(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') saveDomain() }}
-          sx={{ minWidth: 280 }}
+          sx={{ width: 280 }}
         />
-        <Button variant="contained" onClick={saveDomain}>Show metrics</Button>
+        <Button variant="contained" onClick={saveDomain} sx={{ flexShrink: 0 }}>Show metrics</Button>
       </Box>
 
       {sourcesFailed && <LoadError what="the SEO data sources" />}
