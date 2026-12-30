@@ -31,10 +31,13 @@ func TestTrackedMail(t *testing.T) {
 func TestAClickOnAnUpperCaseLinkIsAccepted(t *testing.T) {
 	m := newMailing(t)
 	person := m.add("one@example.test")
-	campaign := m.newCampaign(`<a href="HTTPS://shop.example/Sale">Sale</a>`)
+	campaign := m.newCampaign(`<a href="HTTPS://shop.example/Sale">Sale</a><a href="https://shop.example/o'reilly">Book</a>`)
 	send := uuid.NewString()
 	m.exec(`INSERT INTO email_sends (id, campaign_id, subscriber_id, status) VALUES ($1, $2, $3, 'sent')`, send, campaign, person)
-	for link, want := range map[string]bool{"HTTPS://shop.example/Sale": true, "HTTPS://shop.example/Other": false} {
+	for link, want := range map[string]bool{
+		"HTTPS://shop.example/Sale": true, "HTTPS://shop.example/Other": false,
+		"https://shop.example/o'reilly": true, "https://shop.example/o": false,
+	} {
 		if got, err := m.campaigns.LinkInCampaign(context.Background(), send, link); err != nil || got != want {
 			t.Errorf("%s: %v %v", link, got, err)
 		}

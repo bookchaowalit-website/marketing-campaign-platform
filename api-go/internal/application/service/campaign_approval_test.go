@@ -214,7 +214,7 @@ func TestAnApprovedCampaignGoesOutOnce(t *testing.T) {
 func TestAFailedCampaignNeedsANewApprovalAndCanBeSentAgain(t *testing.T) {
 	m := newMailing(t)
 	m.add("one@example.test")
-	m.out.before = func(domain.CampaignMail) error { return errors.New("provider is down") }
+	m.out.before = func(domain.CampaignMail) error { return notSent(errors.New("provider is down")) }
 	if err := m.trySend(); err == nil {
 		t.Fatal("a campaign without any mail counts as sent")
 	}

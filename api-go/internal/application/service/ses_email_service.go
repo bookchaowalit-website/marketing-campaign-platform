@@ -29,6 +29,8 @@ type SESEmailService struct {
 func NewSESEmailService(region, fromEmail, fromName, frontendURL string) (*SESEmailService, error) {
 	sess, err := session.NewSession(&aws.Config{
 		Region: aws.String(region),
+		// The SDK would send again after a lost answer, and the mail would go out twice.
+		MaxRetries: aws.Int(0),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create AWS session: %w", err)
@@ -96,7 +98,7 @@ func (s *SESEmailService) SendWelcomeEmail(to, name string) error {
 func (s *SESEmailService) SendCampaignMail(m domain.CampaignMail) error {
 	raw, err := rawCampaignMail(s.fromName, s.fromEmail, m)
 	if err != nil {
-		return err
+		return notSent(err)
 	}
 	_, err = s.client.SendRawEmail(&ses.SendRawEmailInput{
 		Source:       aws.String(s.fromEmail),
@@ -104,7 +106,7 @@ func (s *SESEmailService) SendCampaignMail(m domain.CampaignMail) error {
 		RawMessage:   &ses.RawMessage{Data: raw},
 	})
 	if err != nil {
-		return fmt.Errorf("failed to send marketing email via SES: %w", err)
+		return sesError(fmt.Errorf("failed to send marketing email via SES: %w", err))
 	}
 	return nil
 }

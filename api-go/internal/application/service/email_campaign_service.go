@@ -94,7 +94,7 @@ func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, orgID, cam
 	ctx = context.WithoutCancel(ctx)
 
 	// Send emails and create email_sends records
-	sentCount, failedCount := 0, 0
+	sentCount, failedCount, unknownCount := 0, 0, 0
 
 	for _, sub := range subscribers {
 		// The person may have unsubscribed since the list was read, so the same
@@ -117,11 +117,16 @@ func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, orgID, cam
 		}
 
 		if err := s.sendOne(campaign, sub.id, sendID, sub.email, strings.TrimSpace(sub.firstName+" "+sub.lastName)); err != nil {
-			// Update send record as failed
-			s.db.ExecContext(ctx, `
-				UPDATE email_sends SET status = 'bounced', send_error = $1, bounced_at = NOW()
-				WHERE id = $2
-			`, err.Error(), sendID)
+			// A refused mail is "bounced" and may be tried again. When the provider may
+			// have taken it, the record stays "pending", which is never sent again.
+			record, reason := `UPDATE email_sends SET status = 'bounced', send_error = $1, bounced_at = NOW() WHERE id = $2`, err.Error()
+			if !certainlyNotSent(err) {
+				record, reason = `UPDATE email_sends SET send_error = $1 WHERE id = $2`, "It is not known whether this mail went out, so it is not sent again: "+reason
+				unknownCount++
+			}
+			if _, err := s.db.ExecContext(ctx, record, reason, sendID); err != nil {
+				log.Printf("campaign %s: the failure of a mail was not saved: %v", campaignID, err)
+			}
 			failedCount++
 			continue
 		}
@@ -154,7 +159,7 @@ func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, orgID, cam
 		return fmt.Errorf("failed to update campaign stats: %w", err)
 	}
 	if status == "failed" {
-		return fmt.Errorf("no mail could be sent (%d failed)", failedCount)
+		return fmt.Errorf("no mail is known to have gone out (%d failed, %d of them may have left)", failedCount, unknownCount)
 	}
 
 	return nil
@@ -268,13 +273,13 @@ const mayGetCampaignMail = `es.status = 'active' AND es.consent_state = 'granted
 func (s *EmailCampaignService) sendOne(campaign domain.EmailCampaign, subscriberID, sendID, address, name string) error {
 	link, err := s.links.address(UnsubscribeTarget{OrganizationID: campaign.OrganizationID, SubscriberID: subscriberID, SendID: sendID})
 	if err != nil {
-		return err
+		return notSent(err)
 	}
 	// The unsubscribe link is added last, so the click counter does not touch it.
 	htmlContent, textContent, err := withUnsubscribeLink(
 		s.tracked(withUTM(campaign.HTMLContent, campaignUTM(campaign)), sendID, campaign.TrackingEnabled), campaign.TextContent, link)
 	if err != nil {
-		return err
+		return notSent(err)
 	}
 	return s.emailService.SendCampaignMail(domain.CampaignMail{
 		To: address, Name: name, Subject: campaign.Subject,
@@ -688,7 +693,14 @@ func (s *EmailCampaignService) LinkInCampaign(ctx context.Context, sendID, link 
 		return false, err
 	}
 	// A whole link, not the start of a longer one: https://shop.example must not allow https://shop.example.evil
-	for _, found := range campaignLink.FindAllString(html.UnescapeString(htmlContent)+"\n"+textContent, -1) {
+	// The links of the HTML are read with the rule that rewrote them, so an apostrophe
+	// inside a quoted address does not cut it short.
+	links := campaignLink.FindAllString(textContent, -1)
+	for _, attribute := range mailLink.FindAllString(htmlContent, -1) {
+		_, link := hrefLink(attribute)
+		links = append(links, link)
+	}
+	for _, found := range links {
 		for _, own := range []string{found, strings.TrimRight(found, ".,;:!?)")} {
 			if own == link || utm.tag(own) == link {
 				return true, nil
@@ -729,10 +741,15 @@ func withUTM(content string, utm UTM) string {
 // replaceLinks changes the address of every web link of a mail.
 func replaceLinks(content string, change func(link string) string) string {
 	return mailLink.ReplaceAllStringFunc(content, func(attribute string) string {
-		quote := attribute[len(attribute)-1:]
-		link := html.UnescapeString(attribute[strings.Index(attribute, quote)+1 : len(attribute)-1])
+		quote, link := hrefLink(attribute)
 		return "href=" + quote + html.EscapeString(change(link)) + quote
 	})
+}
+
+// hrefLink takes apart what mailLink found.
+func hrefLink(attribute string) (quote, link string) {
+	quote = attribute[len(attribute)-1:]
+	return quote, html.UnescapeString(attribute[strings.Index(attribute, quote)+1 : len(attribute)-1])
 }
 
 var mailLink = regexp.MustCompile(`(?i)href=(?:"https?://[^"]+"|'https?://[^']+')`)

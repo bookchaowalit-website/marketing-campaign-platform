@@ -136,7 +136,7 @@ func TestARetryInWhichEveryMailFailsCanBeTriedAgain(t *testing.T) {
 	m.exec(`INSERT INTO email_sends (campaign_id, subscriber_id, status, sent_at) VALUES ($1, $2, 'sent', NOW())`, m.campaign, got)
 	const state = `SELECT status || ' ' || sent_count FROM email_campaigns WHERE id = $1`
 
-	m.out.before = func(domain.CampaignMail) error { return errors.New("the provider is down") }
+	m.out.before = func(domain.CampaignMail) error { return notSent(errors.New("the provider refused")) }
 	if err := m.trySend(); err == nil {
 		t.Error("a try in which nothing went out reported success")
 	}
@@ -153,5 +153,25 @@ func TestARetryInWhichEveryMailFailsCanBeTriedAgain(t *testing.T) {
 	m.send()
 	if got := m.text(state, m.campaign); got != "sent 2" {
 		t.Errorf("with nobody left: %q", got)
+	}
+}
+
+// The provider may have taken a mail whose answer was lost, so it must not go out again.
+func TestAMailWithAnUnknownOutcomeIsNeverSentAgain(t *testing.T) {
+	m := newMailing(t)
+	m.add("one@example.test")
+	m.out.before = func(domain.CampaignMail) error { return errors.New("connection reset by peer") }
+	if err := m.trySend(); err == nil {
+		t.Error("success was reported")
+	}
+	if got := m.text(`SELECT status || ' ' || (sent_at IS NULL) || ' ' || (send_error IS NOT NULL) FROM email_sends`); got != "pending true true" {
+		t.Errorf("the send record says %q", got)
+	}
+	m.out.before = nil
+	m.exec(`UPDATE email_campaigns SET status = 'draft' WHERE id = $1`, m.campaign)
+	m.approve(m.campaign)
+	_ = m.trySend()
+	if got := m.out.addresses(); got != "" {
+		t.Errorf("sent again to %s", got)
 	}
 }

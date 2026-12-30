@@ -80,14 +80,14 @@ func (s *SendGridEmailService) SendWelcomeEmail(to, name string) error {
 func (s *SendGridEmailService) SendCampaignMail(m domain.CampaignMail) error {
 	message, err := s.campaignMessage(m)
 	if err != nil {
-		return err
+		return notSent(err)
 	}
 	response, err := sendgrid.NewSendClient(s.apiKey).Send(message)
 	if err != nil {
 		return fmt.Errorf("failed to send marketing email: %w", err)
 	}
 	if response.StatusCode >= 400 {
-		return fmt.Errorf("sendgrid returned status %d: %s", response.StatusCode, response.Body)
+		return notSent(fmt.Errorf("sendgrid returned status %d: %s", response.StatusCode, response.Body))
 	}
 	return nil
 }

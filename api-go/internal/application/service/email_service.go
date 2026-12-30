@@ -39,7 +39,7 @@ func (s *StubEmailService) SendWelcomeEmail(to, name string) error {
 
 func (s *StubEmailService) SendCampaignMail(mail domain.CampaignMail) error {
 	if _, err := mail.Headers(); err != nil {
-		return err
+		return notSent(err)
 	}
 	log.Print("[STUB] Marketing email")
 	return nil
