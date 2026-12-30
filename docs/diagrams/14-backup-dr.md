@@ -7,7 +7,7 @@ flowchart TD
   subgraph PERSIST["Persisted"]
     PG[("PostgreSQL 15 marketing_saas")]
     VOL1["docker-compose.dev.yml: named volume postgres_data at /var/lib/postgresql/data"]
-    VOL2["docker-compose.yml: postgres_data mounted at /var/libgresql/data, path typo"]
+    VOL2["docker-compose.yml: named volume postgres_data at /var/lib/postgresql/data"]
     PG --- VOL1
     PG --- VOL2
   end
@@ -37,7 +37,7 @@ Sources: `docker/docker-compose.yml`, `docker/docker-compose.dev.yml`, `api-go/M
 | Code / images | Git | Git | RUNBOOK §Rollback: "Redeploy previous container image / previous git tag" (repo ไม่มี tag) |
 
 - **RTO / RPO:** not defined (ไม่มีใน `RUNBOOK.md`, `PRODUCT.md`, `docs/measurement/KPI-PLAN.md`)
-- `docker/docker-compose.yml` mount volume ไปที่ `/var/libgresql/data` (สะกดผิด) ขณะที่ PGDATA ของ image คือ `/var/lib/postgresql/data`: ข้อมูลจะไม่อยู่ใน named volume `postgres_data` (อ่านจาก config ยังไม่ได้รันยืนยัน)
+- `docker/docker-compose.yml` เคย mount volume ผิดที่ (`/var/libgresql/data`) แก้เป็น `/var/lib/postgresql/data` แล้ว (2026-12-31) วิธีสำรองและกู้คืนอยู่ใน `RUNBOOK.md`
 
 ## Open questions
 

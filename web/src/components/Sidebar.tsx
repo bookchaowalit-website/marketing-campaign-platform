@@ -25,7 +25,6 @@ import AdsClickIcon from '@mui/icons-material/AdsClick'
 import SmsIcon from '@mui/icons-material/Sms'
 import EmailIcon from '@mui/icons-material/Email'
 import VideoLibraryIcon from '@mui/icons-material/VideoLibrary'
-import SocialDistanceIcon from '@mui/icons-material/SocialDistance'
 import ListAltIcon from '@mui/icons-material/ListAlt'
 import SettingsIcon from '@mui/icons-material/Settings'
 import ListSubheader from '@mui/material/ListSubheader'
@@ -54,7 +53,6 @@ const navGroups = [
       { href: '/email-campaigns', icon: <EmailIcon />, label: 'Email Campaigns' },
       { href: '/video', icon: <VideoLibraryIcon />, label: 'Video Marketing' },
       { href: '/seo', icon: <SearchIcon />, label: 'SEO & SEM' },
-      { href: '/social', icon: <SocialDistanceIcon />, label: 'Social' },
     ],
   },
   {

@@ -1,54 +1,124 @@
-# Release / Runbook (BD-039) — bookmarketing
+# Runbook: marketing campaign platform
 
-**Date:** 2026-08-11  
-**Tier:** A flagship  
-**Status:** runbook stub — fill env values only in private secrets store, never commit secrets.
+The web site, the Go API, the Python API and PostgreSQL on one machine with Docker Compose. There is
+no production host yet, and nothing in this repository deploys.
 
-## Build
+## What has been tried (2026-12-31)
 
-```bash
-# Inspect README first for the authoritative flow.
-# Common patterns:
-#   npm ci && npm run build
-#   docker compose build
-#   flutter build apk   # mobile only
-```
-
-Detected: Docker marker=yes; npm scripts sample=['dev', 'dev:web', 'dev:go', 'dev:python', 'build', 'docker:up', 'docker:down', 'docker:full', 'proto:generate']
-
-## Configure (names only)
-
-| Variable class | Notes |
+| Part | Tried |
 |---|---|
-| Database URL | If backend present — never commit |
-| JWT / SECRET_KEY | Backend auth — rotate if leaked |
-| Public API base URL | Frontend `NEXT_PUBLIC_*` style |
-| OAuth / third-party | Optional; leave disabled for demos |
+| Both APIs, the built web server and PostgreSQL 16 together, without Docker (`e2e/run.sh`) | Yes, all browser tests passed |
+| Migrations from an empty database, twice, two at once, and a failing one | Yes |
+| Backup, restore, refusal of a damaged file and of a database with data | Yes, with the scripts on PostgreSQL |
+| `docker/prod.sh check` and the messages for missing values | Yes |
+| Compose file and workflow syntax | Yes, parsed without Docker |
+| **Building the images and starting the containers** | **Not tried.** The CI job `production stack` does it |
+| Commands marked "not tried" below | Not tried |
 
-Use `.env.example` when present. **Do not** commit `.env`.
+## Set up
 
-## Run (local)
-
-Prefer README. Typical:
+Needs Docker with Compose v2, git, bash, curl and openssl.
 
 ```bash
-# install deps → migrate DB if any → start API → start web
+cp docker/prod.env.example docker/prod.env   # git-ignored
+chmod 600 docker/prod.env
+docker/prod.sh check                         # says what is missing
 ```
 
-## Health check
+| Name | Needed | What it is |
+|---|---|---|
+| `POSTGRES_PASSWORD` | yes | `openssl rand -hex 32`. Used when the database is first created; changing it later also needs `ALTER ROLE` |
+| `JWT_SECRET` | yes | `openssl rand -hex 32`. Changing it signs everyone out |
+| `FRONTEND_URL` | yes | The address people open, for links in mail |
+| `WEB_PORT` | no | Port on this machine, 3000 if empty |
+| `EMAIL_PROVIDER`, `EMAIL_FROM_ADDRESS`, `EMAIL_FROM_NAME` | no | `sendgrid` or `ses`. Without it campaigns are refused, and links to reset a password are only in the `api-go` log |
+| `SENDGRID_API_KEY` / `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | with that provider | |
+| `TWILIO_*`, `FACEBOOK_APP_*`, `AHREFS_API_TOKEN`, `SEMRUSH_API_KEY` | no | Other services; empty means off |
 
-web + api-go + api-python per README
+## Start, stop, health (not tried)
 
-## Rollback
+```bash
+docker/prod.sh build     # images named after the current commit
+docker/prod.sh up        # migrates, starts, waits until the site answers
+docker/prod.sh status
+docker/prod.sh logs api-go
+docker/prod.sh down      # the data stays in the volume marketing-campaign_db_data
+```
 
-1. Redeploy previous container image / previous git tag  
-2. Keep DB migrations backward-compatible or document one-way migrations  
-3. Feature flags: prefer observe-only / disabled bots (booktrading)
+- Only the web site is published, on `127.0.0.1`. Put a proxy with TLS in front of it. The database
+  and the APIs have no port on the machine.
+- `migrate` runs first and exits with 0. If it fails the APIs do not start: read
+  `docker/prod.sh logs migrate`. A failed migration leaves nothing behind; correct it and start again.
+- Health: `curl -fsS http://127.0.0.1:3000/api/health`. It and `/health` of both APIs say that the
+  program runs, not that it reaches the database. To check everything, sign in and open Campaigns.
+- Never add `--volumes` to `down`: it deletes the database.
 
-## Owner
+## First user
 
-Solo operator (bookchaowalit). No multi-person on-call.
+1. Open the site and sign up. This makes the account and its organization.
+2. Email, SMS, ads and integrations need the admin role, which sign-up never gives:
+   `docker/prod.sh admin you@example.com` (not tried in Docker; the script itself was).
+3. Sign out and in again. The role is part of the session.
 
-## Non-claims
+This role counts in the whole installation, not in one organization. Give it only to people you trust.
+The account `admin@marketing.com` that the first migration adds is switched off by migration 018.
 
-Not proof of production uptime. Nested work may still be dirty or unpushed.
+## Backup and restore
+
+```bash
+docker/prod.sh backup /safe/place       # writes <name>.dump and <name>.dump.sha256
+```
+
+Copy both files to another machine. There is no schedule; add one with cron or a systemd timer. The
+files hold personal data and are readable only by the user who made them.
+
+Restore works only into an empty database and never replaces data. On a new machine, before the first
+`up` (not tried in Docker; the scripts were tried on PostgreSQL directly):
+
+```bash
+docker/prod.sh build
+docker/prod.sh restore /safe/place/<name>.dump   # starts only the database
+docker/prod.sh counts                            # rows in every table, to compare
+docker/prod.sh up
+```
+
+On a machine that already has data, move the old volume aside first; the script refuses otherwise.
+
+## Update (not tried)
+
+```bash
+docker/prod.sh backup /safe/place
+git pull
+docker/prod.sh build
+docker/prod.sh up
+```
+
+The site is away for a short time while the containers are replaced.
+
+## Roll back (not tried)
+
+The images of earlier commits stay on the machine until you remove them.
+
+```bash
+docker image ls marketing-campaign-web            # versions that are still here
+APP_VERSION=<12 characters of the commit> docker/prod.sh up
+```
+
+Migrations are not undone: the old program then runs on the newer tables. If it cannot, restore the
+backup from before the update into an empty database. What was entered since then is lost.
+
+## End-to-end tests
+
+```bash
+e2e/run.sh             # without Docker; its first lines say what it needs
+e2e/run.sh --compose   # the production compose file under the project name campaign-e2e (not tried here)
+```
+
+It starts everything with random secrets, runs the tests at 1280 and 375 px, proves a backup round
+trip and stops everything. A console error, a 5xx answer or a page wider than the screen fails a test.
+Results: `e2e/screenshots/`, `e2e/playwright-report/` and `e2e/test-results/`, all git-ignored.
+
+## The other compose files
+
+`docker/docker-compose.dev.yml` is only a database for development. `docker/docker-compose.yml` is the
+older full stack with sample data and does not match the current migrations; do not use it for real data.
