@@ -8,7 +8,10 @@ file=${1:?usage: restore.sh <file.dump>}
 read -ra run <<<"${PG_EXEC:-}"
 [ -f "$file" ] || { echo "restore: $file does not exist" >&2; exit 1; }
 [ -f "$file.sha256" ] || { echo "restore: $file.sha256 is missing, so the backup cannot be checked" >&2; exit 1; }
-(cd "$(dirname "$file")" && sha256sum --check --status "$(basename "$file").sha256") ||
+# The sum in the sidecar is compared with this very file, whatever name the sidecar holds.
+read -r recorded _ <"$file.sha256" || true
+actual=$(sha256sum <"$file")
+[ "$recorded" = "${actual%% *}" ] ||
   { echo "restore: the checksum does not match; the backup is damaged. Nothing was changed." >&2; exit 1; }
 
 objects=$("${run[@]}" psql -X -A -t -v ON_ERROR_STOP=1 -U "$PGUSER" -d "$PGDATABASE" <<'SQL'

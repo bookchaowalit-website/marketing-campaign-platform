@@ -25,6 +25,29 @@ cp "$file" "$file.sha256" "$folder/damaged/"
 printf x >>"$folder/damaged/$(basename "$file")"
 refused "checksum does not match" "$folder/damaged/$(basename "$file")"
 
+# A damaged file whose sidecar names an intact file beside it: the file to restore is checked.
+cp "$file" "$folder/damaged/$(basename "$file")"
+cp "$file" "$folder/damaged/renamed.dump"
+printf x >>"$folder/damaged/renamed.dump"
+cp "$file.sha256" "$folder/damaged/renamed.dump.sha256"
+refused "checksum does not match" "$folder/damaged/renamed.dump"
+
+# Two backups in the same second: one is kept whole, the other is refused.
+mkdir -p "$folder/bin" "$folder/twice"
+printf '#!/bin/sh\necho 20300101T000000Z\n' >"$folder/bin/date"
+chmod +x "$folder/bin/date"
+export PATH="$folder/bin:$PATH"
+bash "$scripts/backup.sh" "$folder/twice" &
+first=$!
+bash "$scripts/backup.sh" "$folder/twice" &
+second=$!
+made=0
+for backup in "$first" "$second"; do if wait "$backup"; then made=$((made + 1)); fi; done
+export PATH="${PATH#"$folder/bin:"}"
+[ "$made" = 1 ] || stop "$made of two backups with the same name reported success"
+(cd "$folder/twice" && sha256sum --check --status ./*.sha256) || stop "the kept backup does not match its checksum"
+[ "$(ls -A "$folder/twice" | wc -l)" -eq 2 ] || stop "left behind: $(ls -A "$folder/twice")"
+
 PGDATABASE=$copy bash "$scripts/restore.sh" "$file"
 after=$(PGDATABASE=$copy bash "$scripts/row-counts.sh")
 [ "$before" = "$after" ] || { diff <(echo "$before") <(echo "$after") || true; stop "the row counts differ"; }
