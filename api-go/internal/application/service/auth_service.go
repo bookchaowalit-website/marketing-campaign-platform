@@ -286,6 +286,9 @@ func (s *AuthService) RefreshToken(ctx context.Context, refreshToken string) (*R
 
 // Logout blacklists the access token and revokes the refresh token
 func (s *AuthService) Logout(ctx context.Context, accessToken, refreshToken string) error {
+	// Each is tried even when the other could not be saved.
+	var notSaved error
+
 	// Blacklist access token
 	if accessToken != "" {
 		accessTokenHash := sha256.Sum256([]byte(accessToken))
@@ -299,9 +302,7 @@ func (s *AuthService) Logout(ctx context.Context, accessToken, refreshToken stri
 				TokenHash: accessTokenHashStr,
 				ExpiresAt: time.Unix(claims.ExpiresAt.Unix(), 0),
 			}
-			if err := s.refreshRepo.Blacklist(blacklist); err != nil {
-				return err
-			}
+			notSaved = s.refreshRepo.Blacklist(blacklist)
 		}
 	}
 
@@ -309,10 +310,10 @@ func (s *AuthService) Logout(ctx context.Context, accessToken, refreshToken stri
 	if refreshToken != "" {
 		refreshTokenHash := sha256.Sum256([]byte(refreshToken))
 		refreshTokenHashStr := hex.EncodeToString(refreshTokenHash[:])
-		return s.refreshRepo.Revoke(refreshTokenHashStr)
+		notSaved = errors.Join(notSaved, s.refreshRepo.Revoke(refreshTokenHashStr))
 	}
 
-	return nil
+	return notSaved
 }
 
 // IsTokenBlacklisted checks if a token is in the blacklist
