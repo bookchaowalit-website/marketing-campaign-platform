@@ -50,16 +50,16 @@ Typical local flow (web + Go API):
 npm ci && (cd web && npm ci)   # JS dependencies
 docker run -d --name marketing-saas-db-empty -p 127.0.0.1:5432:5432 \
   -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=marketing_saas \
-  postgres:15-alpine
-for i in $(seq 30); do docker exec marketing-saas-db-empty pg_isready -h 127.0.0.1 -U postgres && break; sleep 1; done
-# only when that container answers: another Postgres on port 5432 must not be changed
-docker exec marketing-saas-db-empty pg_isready -h 127.0.0.1 -U postgres \
+  postgres:15-alpine \
+  && timeout 30 sh -c 'until docker exec marketing-saas-db-empty pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done' \
   && make -C api-go migrate-up  # needs the golang-migrate CLI
 npm run dev:web                # one terminal
 npm run dev:go                 # another terminal
 ```
 
-If the database is not ready after 30 seconds, look at `docker logs marketing-saas-db-empty`;
+The three steps are one command on purpose: the migrations run only when this new container started and answers,
+so another Postgres on port 5432 is never changed. If the container name is taken, `docker start marketing-saas-db-empty`
+brings the old one back. If the database is not ready after 30 seconds, look at `docker logs marketing-saas-db-empty`;
 port 5432 may be in use by the other database (`npm run docker:down` stops it).
 
 Known gaps, so nobody loses time on them:
@@ -121,7 +121,8 @@ Known gaps, so nobody loses time on them:
    keep the data and starts on a fresh, re-initialised database.
 3. Re-run the health checks above for web, api-go and the database in use.
    Each must return the expected result. They do not read any table, so also log in
-   once on the web app with a test account: login fails when the schema does not fit.
+   once on the web app with a test account and create one record in each feature whose
+   tables the undone migrations changed: a column the old version does not know fails only on a write.
 
 ## Owner
 
