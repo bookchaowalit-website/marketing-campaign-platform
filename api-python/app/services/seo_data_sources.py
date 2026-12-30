@@ -1,5 +1,5 @@
 """
-SEO Data Sources - Real integrations for Google Search Console, Ahrefs, SEMrush
+SEO Data Sources - Google Search Console; adapters for Ahrefs and SEMrush that are not offered yet
 """
 import os
 import logging
@@ -486,22 +486,9 @@ class SEODataService:
             except Exception as e:
                 logger.warning("Failed to initialize GSC: %s", type(e).__name__)
         
-        # Ahrefs
-        if os.getenv("AHREFS_API_TOKEN"):
-            try:
-                self.sources["ahrefs"] = AhrefsDataSource()
-                logger.info("Ahrefs source initialized")
-            except Exception as e:
-                logger.warning("Failed to initialize Ahrefs: %s", type(e).__name__)
-        
-        # SEMrush
-        if os.getenv("SEMRUSH_API_KEY"):
-            try:
-                self.sources["semrush"] = SEMrushDataSource()
-                logger.info("SEMrush source initialized")
-            except Exception as e:
-                logger.warning("Failed to initialize SEMrush: %s", type(e).__name__)
-        
+        # Ahrefs and SEMrush are not offered: the adapter for Ahrefs calls the retired API v2
+        # and the one for SEMrush sends wrong parameters. Neither was tried with a real key.
+
         if not self.sources:
             logger.warning("No SEO data sources configured")
     

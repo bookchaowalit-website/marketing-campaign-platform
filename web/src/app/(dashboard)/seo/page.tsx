@@ -83,7 +83,7 @@ export default function SEOPage() {
       {sourcesFailed && <LoadError what="the SEO data sources" />}
       {noSource && (
         <Alert severity="info" sx={{ mb: 2 }}>
-          No SEO data source is connected yet.
+          No SEO data source is connected yet. Ahrefs and Semrush are not available yet.
         </Alert>
       )}
 

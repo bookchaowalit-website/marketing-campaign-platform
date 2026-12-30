@@ -81,6 +81,12 @@ services:
       TWILIO_PHONE_NUMBER: ${TWILIO_PHONE_NUMBER:-}
       FACEBOOK_APP_ID: ${FACEBOOK_APP_ID:-}
       FACEBOOK_APP_SECRET: ${FACEBOOK_APP_SECRET:-}
+      SHOPEE_PARTNER_ID: ${SHOPEE_PARTNER_ID:-}
+      SHOPEE_PARTNER_KEY: ${SHOPEE_PARTNER_KEY:-}
+      SHOPEE_REDIRECT_URL: ${SHOPEE_REDIRECT_URL:-}
+      TIKTOK_APP_ID: ${TIKTOK_APP_ID:-}
+      TIKTOK_APP_SECRET: ${TIKTOK_APP_SECRET:-}
+      TIKTOK_REDIRECT_URL: ${TIKTOK_REDIRECT_URL:-}
     depends_on:
       db: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }
@@ -107,8 +113,6 @@ services:
       GRPC_SERVER_URL: api-go:9090
       DEBUG: "false"
       LOG_LEVEL: info
-      AHREFS_API_TOKEN: ${AHREFS_API_TOKEN:-}
-      SEMRUSH_API_KEY: ${SEMRUSH_API_KEY:-}
     depends_on:
       db: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }

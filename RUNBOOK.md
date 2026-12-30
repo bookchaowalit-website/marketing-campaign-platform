@@ -34,7 +34,13 @@ docker/prod.sh check                         # says what is missing
 | `WEB_PORT` | no | Port on this machine, 3000 if empty |
 | `EMAIL_PROVIDER`, `EMAIL_FROM_ADDRESS`, `EMAIL_FROM_NAME` | no | `sendgrid` or `ses`. Without it campaigns are refused, and links to reset a password are only in the `api-go` log |
 | `SENDGRID_API_KEY` / `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | with that provider | |
-| `TWILIO_*`, `FACEBOOK_APP_*`, `AHREFS_API_TOKEN`, `SEMRUSH_API_KEY` | no | Other services; empty means off |
+| `TWILIO_*`, `FACEBOOK_APP_*` | no | Other services; empty means off |
+| `SHOPEE_PARTNER_ID`, `SHOPEE_PARTNER_KEY`, `SHOPEE_REDIRECT_URL` | no | Shopee affiliate account; off without ID and key (not tried) |
+| `TIKTOK_APP_ID`, `TIKTOK_APP_SECRET`, `TIKTOK_REDIRECT_URL` | no | TikTok Shop affiliate account; off without ID and secret (not tried) |
+
+Ahrefs and Semrush are not available yet and the production file passes no keys for them: the
+Ahrefs adapter calls the retired API v2 and the Semrush adapter sends wrong parameters. Lines for
+them in `prod.env` do nothing.
 
 ## Start, stop, health (not tried)
 
