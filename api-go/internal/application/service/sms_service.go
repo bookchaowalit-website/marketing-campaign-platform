@@ -144,7 +144,7 @@ func (s *SMSService) SendCampaign(ctx context.Context, orgID, id string) error {
 		return err
 	}
 
-	if err := checkStopLink(); err != nil {
+	if err := checkStopLink(s.twilioClient != nil); err != nil {
 		return err
 	}
 

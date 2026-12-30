@@ -24,8 +24,12 @@ func checkSMSLength(message string) error {
 	return nil
 }
 
-// checkStopLink tells whether the link can be made, before a campaign starts.
-func checkStopLink() error {
+// checkStopLink tells whether the link can be made, before a campaign starts. A
+// real message needs a link that opens on the phone of its reader.
+func checkStopLink(real bool) error {
+	if real && !strings.HasPrefix(publicBase(), "https://") {
+		return errors.New("the link to stop messages cannot be made: FRONTEND_URL must start with https://")
+	}
 	if err := checkPublicBase(); err != nil {
 		return fmt.Errorf("the link to stop messages cannot be made: FRONTEND_URL: %w", err)
 	}

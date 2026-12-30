@@ -123,8 +123,12 @@ func TestAMessageLeavesRoomForItsStopLink(t *testing.T) {
 		t.Errorf("update: %v", err)
 	}
 	t.Setenv("FRONTEND_URL", "https://app.example?source=sms")
-	if checkStopLink() == nil {
+	if checkStopLink(false) == nil {
 		t.Error("an address with a query was accepted")
+	}
+	t.Setenv("FRONTEND_URL", "http://127.0.0.1:3000")
+	if checkStopLink(false) != nil || checkStopLink(true) == nil {
+		t.Error("the developer's own machine is for messages that stay there")
 	}
 }
 
