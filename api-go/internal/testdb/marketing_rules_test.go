@@ -70,3 +70,46 @@ func TestNobodyBecomesConsentedByMigration(t *testing.T) {
 	r.again("021_email_consent")
 	r.want(want, states)
 }
+
+func TestApprovalMigrationKeepsWhatWasThere(t *testing.T) {
+	r := rules{t, OpenEmpty(t)}
+	Migrate(t, r.db, "", "021")
+	org, user, list := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	r.exec(`INSERT INTO organizations (id, name, slug) VALUES ($1, 'One', 'one')`, org)
+	r.exec(`INSERT INTO users (id, email, password_hash, full_name) VALUES ($1::uuid, 'one@example.test', $1::text, 'One')`, user)
+	r.exec(`INSERT INTO email_lists (id, organization_id, name) VALUES ($1, $2, 'News')`, list, org)
+	for _, status := range []string{"draft", "scheduled", "sent"} {
+		r.exec(`INSERT INTO email_campaigns (organization_id, name, subject, status) VALUES ($1, $2::text, 'Hello', $2::text)`, org, status)
+	}
+	const states = `SELECT string_agg(name || ' ' || status, ', ' ORDER BY name) FROM email_campaigns`
+	const before = "draft draft, scheduled scheduled, sent sent"
+	Apply(t, r.db, "022_campaign_approval.up.sql")
+	r.want(before, states)
+	r.want("0", `SELECT COUNT(*) FROM email_campaigns WHERE approved_at IS NOT NULL OR approved_by IS NOT NULL`)
+	r.want("0.00", `SELECT MAX(planned_budget) FROM email_campaigns`)
+	// An old plan was never approved, so it cannot start.
+	if _, err := r.db.Exec(`UPDATE email_campaigns SET status = 'sending' WHERE name = 'scheduled'`); err == nil {
+		t.Error("a campaign planned before 022 went out without an approval")
+	}
+	if _, err := r.db.Exec(`INSERT INTO email_campaigns (organization_id, name, subject, status) VALUES ($1, 'x', 'x', 'approved')`, org); err == nil {
+		t.Error("a campaign was stored as approved by nobody")
+	}
+
+	approve := func() {
+		r.exec(`UPDATE email_campaigns SET status = 'approved', approved_by = $1, approved_at = NOW() WHERE name = 'draft'`, user)
+		r.want("approved", `SELECT status FROM email_campaigns WHERE name = 'draft'`)
+	}
+	approve()
+	r.exec(`INSERT INTO email_campaign_lists (campaign_id, list_id) SELECT id, $1 FROM email_campaigns WHERE name = 'draft'`, list)
+	r.want("draft", `SELECT status FROM email_campaigns WHERE name = 'draft'`)
+	approve()
+	r.exec(`DELETE FROM email_lists WHERE id = $1`, list)
+	r.want("draft", `SELECT status FROM email_campaigns WHERE name = 'draft'`)
+	approve()
+	r.exec(`DELETE FROM users WHERE id = $1`, user)
+	r.want("draft", `SELECT status FROM email_campaigns WHERE name = 'draft'`)
+
+	r.exec(`UPDATE email_campaigns SET status = 'awaiting_approval' WHERE name = 'draft'`)
+	r.again("022_campaign_approval")
+	r.want(before, states)
+}

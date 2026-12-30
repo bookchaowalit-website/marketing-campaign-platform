@@ -273,49 +273,32 @@ func (s *EmailMarketingService) GetSubscribers(ctx context.Context, orgID string
 }
 
 // CreateCampaign creates a new email campaign
-func (s *EmailMarketingService) CreateCampaign(ctx context.Context, orgID, name, subject, fromName, fromEmail, htmlContent string, listIDs []string) (*domain.EmailCampaign, error) {
-	campaign := &domain.EmailCampaign{
-		ID:             uuid.New().String(),
-		OrganizationID: orgID,
-		Name:           name,
-		Subject:        subject,
-		FromName:       fromName,
-		FromEmail:      fromEmail,
-		HTMLContent:    htmlContent,
-		Status:         "draft",
-		CreatedAt:      time.Now(),
-		UpdatedAt:      time.Now(),
+func (s *EmailMarketingService) CreateCampaign(ctx context.Context, orgID string, in EmailCampaignInput) (*domain.EmailCampaign, error) {
+	if err := in.check(); err != nil {
+		return nil, err
 	}
-
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
 
-	query := `INSERT INTO email_campaigns (id, organization_id, name, subject, from_name, from_email, html_content, status, created_at, updated_at)
-	          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`
-	_, err = tx.ExecContext(ctx, query, campaign.ID, campaign.OrganizationID, campaign.Name, campaign.Subject, campaign.FromName, campaign.FromEmail, campaign.HTMLContent, campaign.Status, campaign.CreatedAt, campaign.UpdatedAt)
+	id := uuid.New().String()
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO email_campaigns (id, organization_id, name, subject, from_name, from_email, html_content, status,
+			utm_source, utm_medium, utm_campaign, utm_content, planned_budget)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, 'draft', NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), $12)
+	`, id, orgID, in.Name, in.Subject, in.FromName, in.FromEmail, in.HTMLContent, in.UTMSource, in.UTMMedium, in.UTMCampaign, in.UTMContent, in.PlannedBudget)
 	if err != nil {
 		return nil, err
 	}
-
-	// Link lists
-	for _, listID := range listIDs {
-		if err := tenant.RequireOwned(ctx, tx, tenant.EmailLists, orgID, listID); err != nil {
-			return nil, err
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO email_campaign_lists (campaign_id, list_id) VALUES ($1, $2)`, campaign.ID, listID)
-		if err != nil {
-			return nil, err
-		}
+	if err := linkLists(ctx, tx, orgID, id, in.ListIDs); err != nil {
+		return nil, err
 	}
-
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-
-	return campaign, nil
+	return s.GetCampaign(ctx, orgID, id)
 }
 
 // GetCampaigns retrieves campaigns for an organization
@@ -327,8 +310,9 @@ func (s *EmailMarketingService) GetCampaigns(ctx context.Context, orgID string, 
 		return nil, 0, err
 	}
 
-	query := `SELECT id, organization_id, name, subject, status, recipient_count, sent_count, opened_count, clicked_count, COALESCE(bounced_count, 0), open_rate, click_rate, created_at 
-	          FROM email_campaigns WHERE organization_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3`
+	query := `SELECT c.id, c.organization_id, c.name, c.subject, c.status, c.recipient_count, c.sent_count, c.opened_count, c.clicked_count, COALESCE(c.bounced_count, 0), c.open_rate, c.click_rate, c.created_at,
+	          COALESCE(c.utm_source, ''), COALESCE(c.utm_medium, ''), COALESCE(c.utm_campaign, ''), COALESCE(c.utm_content, ''), c.planned_budget, ` + approvalColumns + `
+	          FROM email_campaigns c WHERE c.organization_id = $1 ORDER BY c.created_at DESC LIMIT $2 OFFSET $3`
 
 	rows, err := s.db.QueryContext(ctx, query, orgID, limit, offset)
 	if err != nil {
@@ -339,7 +323,8 @@ func (s *EmailMarketingService) GetCampaigns(ctx context.Context, orgID string, 
 	campaigns := make([]*domain.EmailCampaign, 0)
 	for rows.Next() {
 		camp := &domain.EmailCampaign{}
-		err := rows.Scan(&camp.ID, &camp.OrganizationID, &camp.Name, &camp.Subject, &camp.Status, &camp.RecipientCount, &camp.SentCount, &camp.OpenedCount, &camp.ClickedCount, &camp.BouncedCount, &camp.OpenRate, &camp.ClickRate, &camp.CreatedAt)
+		err := rows.Scan(append([]any{&camp.ID, &camp.OrganizationID, &camp.Name, &camp.Subject, &camp.Status, &camp.RecipientCount, &camp.SentCount, &camp.OpenedCount, &camp.ClickedCount, &camp.BouncedCount, &camp.OpenRate, &camp.ClickRate, &camp.CreatedAt,
+			&camp.UTMSource, &camp.UTMMedium, &camp.UTMCampaign, &camp.UTMContent, &camp.PlannedBudget}, approvalFields(&camp.CampaignApproval)...)...)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -404,8 +389,18 @@ func (s *SocialMediaService) SchedulePost(ctx context.Context, orgID, postID, ac
 	}
 	defer tx.Rollback()
 
-	if err := tenant.RequireOwned(ctx, tx, tenant.SocialPosts, orgID, postID); err != nil {
-		return err
+	// The lock keeps the content as it was approved until the plan is stored.
+	var status string
+	var approved bool
+	err = tx.QueryRowContext(ctx, `
+		SELECT status, approved_at IS NOT NULL FROM social_posts WHERE id = $1 AND organization_id = $2 FOR UPDATE
+	`, postID, orgID).Scan(&status, &approved)
+	if err != nil {
+		return tenant.NotFound(err)
+	}
+	// An approved post may be planned for more than one account.
+	if !approved || (status != "approved" && status != "scheduled") {
+		return domain.ErrNotApproved
 	}
 	if err := tenant.RequireOwned(ctx, tx, tenant.SocialAccounts, orgID, accountID); err != nil {
 		return err

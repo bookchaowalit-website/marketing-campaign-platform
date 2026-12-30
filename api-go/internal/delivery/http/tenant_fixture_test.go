@@ -272,7 +272,13 @@ func (api *isolationAPI) newTenant(t *testing.T, name string) *tenant {
 	list := add("list", "email_lists", nil)
 	subscriber := add("subscriber", "email_subscribers", row{"email": x.marker + "@subscriber.example.test", "consent_state": "granted", "consent_at": now})
 	api.exec(t, `INSERT INTO email_list_subscribers (list_id, subscriber_id) VALUES ($1, $2)`, list, subscriber)
-	first := add("email-campaign", "email_campaigns", row{"status": "draft", "delivered_count": 1, "html_content": "<p>" + x.marker + "</p>"})
+	noUTM := func(values row) row {
+		for _, name := range []string{"utm_source", "utm_medium", "utm_campaign", "utm_content"} {
+			values[name] = nil
+		}
+		return values
+	}
+	first := add("email-campaign", "email_campaigns", noUTM(row{"status": "draft", "delivered_count": 1, "html_content": "<p>" + x.marker + "</p>"}))
 	second := add("email-campaign-2", "email_campaigns", row{"status": "draft", "delivered_count": 1})
 	api.exec(t, `INSERT INTO email_campaign_lists (campaign_id, list_id) VALUES ($1, $2)`, first, list)
 	add("email-ab-test", "email_campaign_ab_tests", row{"campaign_id_a": first, "campaign_id_b": second, "status": "running", "winner": nil})
@@ -298,6 +304,21 @@ func (api *isolationAPI) newTenant(t *testing.T, name string) *tenant {
 	smsList := add("sms-list", "sms_lists", nil)
 	add("sms-subscriber", "sms_subscribers", row{"list_id": smsList})
 	add("sms-campaign", "sms_campaigns", row{"list_id": smsList, "status": "draft"})
+
+	// One of everything that goes out in the states that the approval steps need.
+	for _, status := range []string{"draft", "waiting"} {
+		mail := add("email-"+status, "email_campaigns", noUTM(row{"status": "draft"}))
+		api.exec(t, `INSERT INTO email_campaign_lists (campaign_id, list_id) VALUES ($1, $2)`, mail, list)
+		add("sms-"+status, "sms_campaigns", row{"list_id": smsList, "status": "draft"})
+		add("publish-"+status, "social_publish_posts", row{"account_id": publisher, "platform": "none", "status": "draft"})
+		add("post-"+status, "social_posts", row{"status": "draft", "media_type": "image", "recurring_pattern": "weekly"})
+	}
+	for key, table := range map[string]string{"email": "email_campaigns", "sms": "sms_campaigns", "publish": "social_publish_posts", "post": "social_posts"} {
+		api.exec(t, `UPDATE `+table+` SET status = 'awaiting_approval', submitted_by = $2, submitted_at = NOW() WHERE id = $1`, x.ids[key+"-waiting"], x.user)
+	}
+	for key, table := range map[string]string{"email-campaign": "email_campaigns", "sms-campaign": "sms_campaigns", "scheduled-post": "social_publish_posts", "social-post": "social_posts"} {
+		api.exec(t, `UPDATE `+table+` SET status = 'approved', approved_by = $2, approved_at = NOW() WHERE id = $1`, x.ids[key], x.user)
+	}
 	return x
 }
 

@@ -159,7 +159,12 @@ func NewRouter(db *sql.DB) *Router {
 	
 	// Initialize unified campaign handler
 	unifiedCampaignRepo := repository.NewUnifiedCampaignRepository(db)
-	unifiedCampaignSvc := service.NewUnifiedCampaignService(unifiedCampaignRepo)
+	campaignApprovals := service.NewCampaignApprovalService(db)
+	if socialPublishService != nil {
+		campaignApprovals.AfterApproval(service.SocialPublishApproval, socialPublishService.StartTimer)
+	}
+	campaignApprovalHandler := NewCampaignApprovalHandler(campaignApprovals)
+	unifiedCampaignSvc := service.NewUnifiedCampaignService(unifiedCampaignRepo, campaignApprovals)
 	unifiedCampaignHandler := NewUnifiedCampaignHandler(unifiedCampaignSvc)
 	
 	// Initialize social handler (only if social service is available)
@@ -392,8 +397,11 @@ func NewRouter(db *sql.DB) *Router {
 				email.GET("/subscribers", marketingHandler.GetSubscribers)
 				email.POST("/subscribers", marketingHandler.AddSubscriber)
 				email.POST("/subscribers/:id/consent", marketingHandler.RecordConsent)
-				email.GET("/campaigns", marketingHandler.GetEmailCampaigns)
+				email.GET("/campaigns", campaignApprovalHandler.tellMayApprove, marketingHandler.GetEmailCampaigns)
 				email.POST("/campaigns", marketingHandler.CreateEmailCampaign)
+				email.GET("/campaigns/:id", marketingHandler.GetEmailCampaign)
+				email.PUT("/campaigns/:id", marketingHandler.UpdateEmailCampaign)
+				campaignApprovalHandler.register(email, "/campaigns", service.EmailApproval)
 
 				// Email Campaign Complete (send, analytics, A/B testing)
 				email.POST("/campaigns/:id/send", emailCampaignHandler.SendCampaignEmail)
@@ -422,6 +430,7 @@ func NewRouter(db *sql.DB) *Router {
 				social.GET("/posts", marketingHandler.GetSocialPosts)
 				social.POST("/posts", marketingHandler.CreateSocialPost)
 				social.POST("/posts/:id/schedule", marketingHandler.ScheduleSocialPost)
+				campaignApprovalHandler.register(social, "/posts", service.SocialPostApproval)
 			}
 
 			// Social Publishing (Facebook/Instagram - new)
@@ -437,6 +446,7 @@ func NewRouter(db *sql.DB) *Router {
 					socialPub.GET("/posts/scheduled", socialHandler.GetScheduledPosts)
 					socialPub.POST("/posts", socialHandler.CreatePost)
 					socialPub.POST("/posts/:id/publish", socialHandler.PublishPost)
+					campaignApprovalHandler.register(socialPub, "/posts", service.SocialPublishApproval)
 					socialPub.DELETE("/posts/:id", socialHandler.DeletePost)
 					socialPub.GET("/posts/:id/analytics", socialHandler.GetAnalytics)
 				}
@@ -530,8 +540,10 @@ func NewRouter(db *sql.DB) *Router {
 				sms.POST("/lists", smsHandler.CreateSMSList)
 				sms.GET("/subscribers", smsHandler.ListSubscribers)
 				sms.POST("/subscribers", smsHandler.AddSubscriber)
-				sms.GET("/campaigns", smsHandler.ListCampaigns)
+				sms.GET("/campaigns", campaignApprovalHandler.tellMayApprove, smsHandler.ListCampaigns)
 				sms.POST("/campaigns", smsHandler.CreateCampaign)
+				sms.PUT("/campaigns/:id", smsHandler.UpdateCampaign)
+				campaignApprovalHandler.register(sms, "/campaigns", service.SMSApproval)
 				sms.POST("/campaigns/:id/send", smsHandler.SendCampaign)
 			}
 		}

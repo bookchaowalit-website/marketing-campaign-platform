@@ -58,7 +58,7 @@ func TestEmailPageGetsBouncesAndABTests(t *testing.T) {
 		t.Errorf("a test without delivered mail got a winner: %d %s", r.Code, r.Body)
 	}
 
-	api.exec(t, `UPDATE email_campaigns SET sent_count = 12, delivered_count = 10, bounced_count = 2, clicked_count = CASE WHEN id = $1 THEN 1 ELSE 5 END`, ids[0])
+	api.exec(t, `UPDATE email_campaigns SET status = 'sent', approved_at = NOW(), sent_count = 12, delivered_count = 10, bounced_count = 2, clicked_count = CASE WHEN id = $1 THEN 1 ELSE 5 END`, ids[0])
 	campaigns := decode(t, api.request(t, http.MethodGet, "/api/v1/email/campaigns", x.bearer, nil).Body.Bytes())["campaigns"].([]any)
 	if got := campaigns[0].(map[string]any)["bounced_count"]; got != 2.0 {
 		t.Errorf("bounced_count: got %v, want 2", got)
@@ -86,8 +86,8 @@ func TestACampaignWithoutAProviderIsNotReportedAsSent(t *testing.T) {
 		if r := api.request(t, http.MethodPost, path, x.bearer, nil); r.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d %s", path, r.Code, r.Body)
 		}
-		if n := api.count(t, `SELECT COUNT(*) FROM `+table+` WHERE status <> 'draft'`); n != 0 {
-			t.Errorf("%s: %d campaigns left draft although nothing was sent", table, n)
+		if n := api.count(t, `SELECT COUNT(*) FROM `+table+` WHERE status IN ('sending', 'sent', 'failed')`); n != 0 {
+			t.Errorf("%s: %d campaigns count as sent although nothing was", table, n)
 		}
 	}
 }

@@ -25,14 +25,25 @@ func (m *mailing) consent() *domain.EmailConsent {
 
 func (m *mailing) newCampaign(content string) string {
 	m.Helper()
-	campaign, err := m.people.CreateCampaign(context.Background(), m.org, "Launch", "Hello", "", "", content, []string{m.list})
+	campaign, err := m.people.CreateCampaign(context.Background(), m.org, EmailCampaignInput{Name: "Launch", Subject: "Hello", HTMLContent: content, ListIDs: []string{m.list}})
 	if err != nil {
 		m.Fatal(err)
 	}
 	return campaign.ID
 }
 
+// approve puts the approval on a campaign without the steps before it.
+func (m *mailing) approve(id string) {
+	m.Helper()
+	m.exec(`UPDATE email_campaigns SET status = 'approved', approved_by = $2, approved_at = NOW() WHERE id = $1`, id, m.user)
+}
+
+// trySend approves the campaign unless it went out already, and sends it.
 func (m *mailing) trySend() error {
+	m.Helper()
+	if m.text(`SELECT status FROM email_campaigns WHERE id = $1`, m.campaign) != "sent" {
+		m.approve(m.campaign)
+	}
 	return m.campaigns.SendEmailCampaign(context.Background(), m.org, m.campaign)
 }
 

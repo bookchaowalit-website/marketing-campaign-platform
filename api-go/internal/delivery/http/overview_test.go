@@ -15,11 +15,15 @@ func TestMarketingOverviewUsesTheFieldNamesOfThePage(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 		t.Fatalf("%v: %s", err, response.Body)
 	}
-	for section, field := range map[string]string{
-		"email": "total_subscribers", "social": "total_posts", "landing_pages": "total_pages", "influencers": "total_influencers",
+	posts := float64(api.count(t, `SELECT COUNT(*) FROM social_posts WHERE organization_id = $1`, x.org))
+	for section, want := range map[string]struct {
+		field string
+		count float64
+	}{
+		"email": {"total_subscribers", 1}, "social": {"total_posts", posts}, "landing_pages": {"total_pages", 1}, "influencers": {"total_influencers", 1},
 	} {
-		if body[section][field] != 1 {
-			t.Errorf("%s.%s: got %v, want 1 in %s", section, field, body[section][field], response.Body)
+		if got := body[section][want.field]; got == 0 || got != want.count {
+			t.Errorf("%s.%s: got %v, want %v in %s", section, want.field, got, want.count, response.Body)
 		}
 	}
 }

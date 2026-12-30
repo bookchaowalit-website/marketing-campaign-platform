@@ -162,7 +162,7 @@ func (h *SocialHandler) PublishPost(c *gin.Context) {
 	
 	err := h.socialService.PublishPost(c.Request.Context(), organizationID(c), postID)
 	if err != nil {
-		respondError(c, err, "Post not found")
+		respondCampaignError(c, err, "Post not found")
 		return
 	}
 

@@ -40,6 +40,7 @@ type CreateSMSCampaignRequest struct {
 	ListID          *string `json:"list_id"`
 	MessageTemplate string  `json:"message_template" binding:"required"`
 	ScheduledAt     *string `json:"scheduled_at"`
+	PlannedBudget   float64 `json:"planned_budget"`
 }
 
 // ===========================
@@ -156,7 +157,8 @@ func (h *SMSHandler) ListCampaigns(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"campaigns": campaigns,
+		"campaigns":   campaigns,
+		"can_approve": c.GetBool("can_approve"),
 		"total":     total,
 		"limit":     limit,
 		"offset":    offset,
@@ -165,36 +167,56 @@ func (h *SMSHandler) ListCampaigns(c *gin.Context) {
 
 // CreateCampaign handles POST /api/v1/sms/campaigns
 func (h *SMSHandler) CreateCampaign(c *gin.Context) {
-	var req CreateSMSCampaignRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	campaign, ok := readSMSCampaign(c)
+	if !ok {
 		return
 	}
-
-	orgID := organizationID(c)
-
-	campaign := &domain.SMSCampaign{
-		OrganizationID:  orgID,
-		Name:            req.Name,
-		ListID:          req.ListID,
-		MessageTemplate: req.MessageTemplate,
-		Status:          "draft",
-	}
-
-	if req.ScheduledAt != nil {
-		t, err := time.Parse(time.RFC3339, *req.ScheduledAt)
-		if err == nil {
-			campaign.ScheduledAt = &t
-			campaign.Status = "scheduled"
-		}
-	}
-
 	if err := h.smsService.CreateCampaign(c.Request.Context(), campaign); err != nil {
-		respondError(c, err, "SMS list not found")
+		respondCampaignError(c, err, "SMS list not found")
 		return
 	}
 
 	c.JSON(http.StatusCreated, campaign)
+}
+
+// UpdateCampaign handles PUT /api/v1/sms/campaigns/:id
+func (h *SMSHandler) UpdateCampaign(c *gin.Context) {
+	campaign, ok := readSMSCampaign(c)
+	if !ok {
+		return
+	}
+	campaign.ID = c.Param("id")
+	updated, err := h.smsService.UpdateCampaign(c.Request.Context(), campaign)
+	if err != nil {
+		respondCampaignError(c, err, "Campaign or SMS list not found")
+		return
+	}
+	c.JSON(http.StatusOK, updated)
+}
+
+// readSMSCampaign reads what a person may set, or answers with the mistake.
+func readSMSCampaign(c *gin.Context) (*domain.SMSCampaign, bool) {
+	var req CreateSMSCampaignRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return nil, false
+	}
+	campaign := &domain.SMSCampaign{
+		OrganizationID:  organizationID(c),
+		Name:            req.Name,
+		ListID:          req.ListID,
+		MessageTemplate: req.MessageTemplate,
+		PlannedBudget:   req.PlannedBudget,
+	}
+	if req.ScheduledAt != nil && *req.ScheduledAt != "" {
+		at, err := time.Parse(time.RFC3339, *req.ScheduledAt)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "scheduled_at must be a time such as 2027-01-31T09:00:00+07:00"})
+			return nil, false
+		}
+		campaign.ScheduledAt = &at
+	}
+	return campaign, true
 }
 
 // SendCampaign handles POST /api/v1/sms/campaigns/:id/send
@@ -204,6 +226,10 @@ func (h *SMSHandler) SendCampaign(c *gin.Context) {
 	if err := h.smsService.SendCampaign(c.Request.Context(), organizationID(c), id); err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Campaign not found"})
+			return
+		}
+		if errors.Is(err, domain.ErrNotApproved) {
+			respondCampaignError(c, err, "")
 			return
 		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

@@ -154,26 +154,44 @@ func (h *MarketingFeaturesHandler) GetSubscribers(c *gin.Context) {
 
 // CreateEmailCampaign handles POST /api/v1/email/campaigns
 func (h *MarketingFeaturesHandler) CreateEmailCampaign(c *gin.Context) {
-	var req struct {
-		Name        string   `json:"name" binding:"required"`
-		Subject     string   `json:"subject" binding:"required"`
-		FromName    string   `json:"from_name"`
-		FromEmail   string   `json:"from_email"`
-		HTMLContent string   `json:"html_content"`
-		ListIDs     []string `json:"list_ids"`
-	}
+	var req service.EmailCampaignInput
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	campaign, err := h.emailService.CreateCampaign(c.Request.Context(), organizationID(c), req.Name, req.Subject, req.FromName, req.FromEmail, req.HTMLContent, req.ListIDs)
+	campaign, err := h.emailService.CreateCampaign(c.Request.Context(), organizationID(c), req)
 	if err != nil {
-		respondError(c, err, "Email list not found")
+		respondCampaignError(c, err, "Email list not found")
 		return
 	}
 
 	c.JSON(http.StatusCreated, campaign)
+}
+
+// GetEmailCampaign handles GET /api/v1/email/campaigns/:id
+func (h *MarketingFeaturesHandler) GetEmailCampaign(c *gin.Context) {
+	campaign, err := h.emailService.GetCampaign(c.Request.Context(), organizationID(c), c.Param("id"))
+	if err != nil {
+		respondError(c, err, "Campaign not found")
+		return
+	}
+	c.JSON(http.StatusOK, campaign)
+}
+
+// UpdateEmailCampaign handles PUT /api/v1/email/campaigns/:id
+func (h *MarketingFeaturesHandler) UpdateEmailCampaign(c *gin.Context) {
+	var req service.EmailCampaignInput
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	campaign, err := h.emailService.UpdateCampaign(c.Request.Context(), organizationID(c), c.Param("id"), req)
+	if err != nil {
+		respondCampaignError(c, err, "Campaign or email list not found")
+		return
+	}
+	c.JSON(http.StatusOK, campaign)
 }
 
 // GetEmailCampaigns handles GET /api/v1/email/campaigns
@@ -187,7 +205,7 @@ func (h *MarketingFeaturesHandler) GetEmailCampaigns(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"campaigns": campaigns, "total": total})
+	c.JSON(http.StatusOK, gin.H{"campaigns": campaigns, "total": total, "can_approve": c.GetBool("can_approve")})
 }
 
 // =====================================================
@@ -235,7 +253,7 @@ func (h *MarketingFeaturesHandler) ScheduleSocialPost(c *gin.Context) {
 	}
 
 	if err := h.socialService.SchedulePost(c.Request.Context(), organizationID(c), postID, req.AccountID, scheduledTime); err != nil {
-		respondError(c, err, "Post or account not found")
+		respondCampaignError(c, err, "Post or account not found")
 		return
 	}
 

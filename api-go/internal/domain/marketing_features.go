@@ -118,6 +118,10 @@ type EmailCampaign struct {
 	UTMSource        string     `json:"utm_source"`
 	UTMMedium        string     `json:"utm_medium"`
 	UTMCampaign      string     `json:"utm_campaign"`
+	UTMContent       string     `json:"utm_content"`
+	PlannedBudget    float64    `json:"planned_budget"`
+	ListIDs          []string   `json:"list_ids,omitempty"`
+	CampaignApproval
 	CreatedAt        time.Time  `json:"created_at"`
 	UpdatedAt        time.Time  `json:"updated_at"`
 }

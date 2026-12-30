@@ -94,8 +94,23 @@ func (s *SMSService) OptOutSubscriber(ctx context.Context, orgID, id, reason str
 // ===========================
 
 func (s *SMSService) CreateCampaign(ctx context.Context, c *domain.SMSCampaign) error {
+	if err := checkBudget(c.PlannedBudget); err != nil {
+		return err
+	}
 	c.Status = "draft"
 	return s.campaignRepo.Create(c)
+}
+
+// UpdateCampaign changes a campaign that has not gone out. The database returns
+// it to draft when the message, the list, the time or the budget changed.
+func (s *SMSService) UpdateCampaign(ctx context.Context, c *domain.SMSCampaign) (*domain.SMSCampaign, error) {
+	if err := checkBudget(c.PlannedBudget); err != nil {
+		return nil, err
+	}
+	if err := s.campaignRepo.UpdateContent(c); err != nil {
+		return nil, err
+	}
+	return s.campaignRepo.GetByID(c.OrganizationID, c.ID)
 }
 
 func (s *SMSService) GetCampaign(ctx context.Context, orgID, id string) (*domain.SMSCampaign, error) {
@@ -112,8 +127,8 @@ func (s *SMSService) SendCampaign(ctx context.Context, orgID, id string) error {
 		return err
 	}
 
-	if campaign.Status != "draft" {
-		return errors.New("campaign must be in draft status to send")
+	if campaign.Status != "approved" {
+		return domain.ErrNotApproved
 	}
 	if campaign.ListID == nil {
 		return errors.New("campaign must have a list assigned")
@@ -122,9 +137,14 @@ func (s *SMSService) SendCampaign(ctx context.Context, orgID, id string) error {
 		return err
 	}
 
-	// Update campaign status to sending
-	if err := s.campaignRepo.UpdateStatus(orgID, id, "sending"); err != nil {
+	// Only one request gets the campaign, and only while it is still approved.
+	// What it returns is what was approved.
+	campaign, err = s.campaignRepo.StartSending(orgID, id)
+	if err != nil {
 		return err
+	}
+	if campaign.ListID == nil {
+		return errors.New("campaign must have a list assigned")
 	}
 
 	subscribers, _, err := s.subscriberRepo.ListByList(orgID, *campaign.ListID, "active", 10000, 0)

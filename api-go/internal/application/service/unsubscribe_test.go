@@ -136,6 +136,7 @@ func TestAMailWithoutAWorkingLinkIsNotSent(t *testing.T) {
 	// The link would sit inside a comment, a style block or a hidden part.
 	for _, content := range []string{"<p>Hi</p><!-- draft", "<p>Hi</p><p title='half a tag", "<p>Hi</p><style>p{}", `<div style="display: none">Preview`, `<template>`, `<textarea>`} {
 		campaign := m.newCampaign(content)
+		m.approve(campaign)
 		if err := m.campaigns.SendEmailCampaign(context.Background(), m.org, campaign); err == nil {
 			t.Errorf("%q was sent", content)
 		}

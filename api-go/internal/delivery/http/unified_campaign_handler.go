@@ -167,7 +167,7 @@ func (h *UnifiedCampaignHandler) ApproveCampaign(c *gin.Context) {
 	id := c.Param("id")
 	approverID := c.GetString("user_id")
 	if err := h.svc.ApproveCampaign(c.Request.Context(), organizationID(c), id, approverID); err != nil {
-		respondError(c, err, "Campaign not found")
+		respondCampaignError(c, err, "Campaign not found")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "Campaign approved"})
@@ -180,8 +180,8 @@ func (h *UnifiedCampaignHandler) RejectCampaign(c *gin.Context) {
 		Reason string `json:"reason"`
 	}
 	c.ShouldBindJSON(&req)
-	if err := h.svc.RejectCampaign(c.Request.Context(), organizationID(c), id, req.Reason); err != nil {
-		respondError(c, err, "Campaign not found")
+	if err := h.svc.RejectCampaign(c.Request.Context(), organizationID(c), id, c.GetString("user_id"), req.Reason); err != nil {
+		respondCampaignError(c, err, "Campaign not found")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"message": "Campaign rejected"})

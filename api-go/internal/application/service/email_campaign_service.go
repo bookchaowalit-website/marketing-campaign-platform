@@ -14,7 +14,6 @@ import (
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
 	"github.com/bookmarketing/marketing-saas/api-go/internal/infrastructure/tenant"
-	"github.com/lib/pq"
 	"github.com/google/uuid"
 )
 
@@ -81,108 +80,15 @@ type CreateABTestRequest struct {
 // SEND EMAIL CAMPAIGN
 // ===========================
 
-// SendEmailCampaign sends an email campaign to all subscribers in linked lists
+// recipient is a person who gets a campaign.
+type recipient struct{ id, email, firstName, lastName string }
+
+// SendEmailCampaign sends an approved email campaign to everybody on its lists
+// who may get it.
 func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, orgID, campaignID string) error {
-	// Get campaign
-	var campaign domain.EmailCampaign
-	err := s.db.QueryRowContext(ctx, `
-		SELECT id, organization_id, name, subject, COALESCE(preview_text, ''), COALESCE(from_name, ''), COALESCE(from_email, ''), COALESCE(reply_to, ''),
-			COALESCE(template_id::text, ''), COALESCE(html_content, ''), COALESCE(text_content, ''), campaign_type, status, recipient_count,
-			sent_count, delivered_count, opened_count, clicked_count, bounced_count,
-			unsubscribed_count, complained_count, open_rate, click_rate, bounce_rate, unsubscribe_rate,
-			schedule_time, sent_at, tracking_enabled, google_analytics, COALESCE(utm_source, ''), COALESCE(utm_medium, ''), COALESCE(utm_campaign, '')
-		FROM email_campaigns WHERE id = $1 AND organization_id = $2
-	`, campaignID, orgID).Scan(
-		&campaign.ID, &campaign.OrganizationID, &campaign.Name, &campaign.Subject,
-		&campaign.PreviewText, &campaign.FromName, &campaign.FromEmail, &campaign.ReplyTo,
-		&campaign.TemplateID, &campaign.HTMLContent, &campaign.TextContent, &campaign.CampaignType,
-		&campaign.Status, &campaign.RecipientCount, &campaign.SentCount, &campaign.DeliveredCount,
-		&campaign.OpenedCount, &campaign.ClickedCount, &campaign.BouncedCount,
-		&campaign.UnsubscribedCount, &campaign.ComplainedCount, &campaign.OpenRate,
-		&campaign.ClickRate, &campaign.BounceRate, &campaign.UnsubscribeRate,
-		&campaign.ScheduleTime, &campaign.SentAt, &campaign.TrackingEnabled,
-		&campaign.GoogleAnalytics, &campaign.UTMSource, &campaign.UTMMedium, &campaign.UTMCampaign,
-	)
+	campaign, subscribers, err := s.startSending(ctx, orgID, campaignID)
 	if err != nil {
-		return fmt.Errorf("campaign: %w", tenant.NotFound(err))
-	}
-
-	if campaign.Status != "draft" && campaign.Status != "scheduled" {
-		return errors.New("campaign must be in draft or scheduled status to send")
-	}
-	_, stub := s.emailService.(*StubEmailService)
-	if err := requireProvider(s.emailService != nil && !stub, "email", "EMAIL_PROVIDER"); err != nil {
 		return err
-	}
-
-	// Get linked lists for this campaign
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT ecl.list_id, el.name
-		FROM email_campaign_lists ecl
-		JOIN email_lists el ON ecl.list_id = el.id
-		WHERE ecl.campaign_id = $1 AND el.organization_id = $2
-	`, campaignID, orgID)
-	if err != nil {
-		return fmt.Errorf("failed to get campaign lists: %w", err)
-	}
-	defer rows.Close()
-
-	var listIDs []string
-	for rows.Next() {
-		var listID, listName string
-		if err := rows.Scan(&listID, &listName); err != nil {
-			return fmt.Errorf("failed to scan list: %w", err)
-		}
-		listIDs = append(listIDs, listID)
-	}
-
-	if len(listIDs) == 0 {
-		return errors.New("campaign has no linked lists")
-	}
-
-	// Without links nobody could unsubscribe, so nothing starts.
-	if err := s.links.ready(); err != nil {
-		return err
-	}
-	if strings.TrimSpace(campaign.HTMLContent) == "" && strings.TrimSpace(campaign.TextContent) == "" {
-		return errors.New("the campaign has no content")
-	}
-
-	// One mail per address, also when it is stored twice with other letter case.
-	subscriberRows, err := s.db.QueryContext(ctx, `
-		SELECT DISTINCT ON (LOWER(BTRIM(es.email))) es.id, es.email, COALESCE(es.first_name, ''), COALESCE(es.last_name, '')
-		FROM email_subscribers es
-		JOIN email_list_subscribers els ON es.id = els.subscriber_id
-		WHERE els.list_id = ANY($1) AND es.organization_id = $2 AND `+mayGetCampaignMail+`
-		ORDER BY LOWER(BTRIM(es.email)), es.created_at, es.id
-	`, pq.Array(listIDs), orgID)
-	if err != nil {
-		return fmt.Errorf("failed to get subscribers: %w", err)
-	}
-	defer subscriberRows.Close()
-
-	type subscriber struct{ id, email, firstName, lastName string }
-	var subscribers []subscriber
-	for subscriberRows.Next() {
-		var sub subscriber
-		if err := subscriberRows.Scan(&sub.id, &sub.email, &sub.firstName, &sub.lastName); err != nil {
-			return fmt.Errorf("failed to read a subscriber: %w", err)
-		}
-		subscribers = append(subscribers, sub)
-	}
-	if err := subscriberRows.Err(); err != nil {
-		return fmt.Errorf("failed to get subscribers: %w", err)
-	}
-	if len(subscribers) == 0 {
-		return ErrNoRecipients
-	}
-
-	// Update campaign status to sending
-	_, err = s.db.ExecContext(ctx, `
-		UPDATE email_campaigns SET status = 'sending', recipient_count = $2, updated_at = NOW() WHERE id = $1
-	`, campaignID, len(subscribers))
-	if err != nil {
-		return fmt.Errorf("failed to update campaign status: %w", err)
 	}
 	// From here on a closed browser tab must not leave the campaign half sent.
 	ctx = context.WithoutCancel(ctx)
@@ -194,19 +100,21 @@ func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, orgID, cam
 	for _, sub := range subscribers {
 		// The person may have unsubscribed since the list was read, so the same
 		// statement that records the mail checks again.
-		sendID := uuid.New().String()
-		recorded, err := s.db.ExecContext(ctx, `
+		var sendID string
+		err := s.db.QueryRowContext(ctx, `
 			INSERT INTO email_sends (id, campaign_id, subscriber_id, status, created_at)
 			SELECT $1, $2, es.id, 'pending', NOW() FROM email_subscribers es
 			WHERE es.id = $3 AND es.organization_id = $4 AND `+mayGetCampaignMail+`
-			ON CONFLICT (campaign_id, subscriber_id) DO NOTHING
-		`, sendID, campaignID, sub.id, orgID)
+			ON CONFLICT (campaign_id, subscriber_id) DO UPDATE SET status = 'pending', send_error = NULL, bounced_at = NULL
+				WHERE email_sends.status = 'bounced' AND email_sends.sent_at IS NULL
+			RETURNING id
+		`, uuid.New().String(), campaignID, sub.id, orgID).Scan(&sendID)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue // unsubscribed meanwhile, or this mail already went out
+		}
 		if err != nil {
 			failedCount++
 			continue
-		}
-		if n, err := recorded.RowsAffected(); err != nil || n == 0 {
-			continue // unsubscribed meanwhile, or this mail already went out
 		}
 
 		if err := s.sendOne(campaign, sub.id, sendID, sub.email, strings.TrimSpace(sub.firstName+" "+sub.lastName)); err != nil {
@@ -253,6 +161,101 @@ func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, orgID, cam
 	return nil
 }
 
+// startSending checks an approved campaign and takes it for sending. The row
+// stays locked from the first look to the new status, so what goes out is what
+// was approved and a second request cannot send it again.
+func (s *EmailCampaignService) startSending(ctx context.Context, orgID, campaignID string) (domain.EmailCampaign, []recipient, error) {
+	var campaign domain.EmailCampaign
+	fail := func(err error) (domain.EmailCampaign, []recipient, error) { return campaign, nil, err }
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fail(err)
+	}
+	defer tx.Rollback()
+	err = tx.QueryRowContext(ctx, `
+		SELECT id, organization_id, name, subject, COALESCE(html_content, ''), COALESCE(text_content, ''), status, COALESCE(tracking_enabled, FALSE),
+			COALESCE(utm_source, ''), COALESCE(utm_medium, ''), COALESCE(utm_campaign, ''), COALESCE(utm_content, '')
+		FROM email_campaigns WHERE id = $1 AND organization_id = $2 FOR UPDATE
+	`, campaignID, orgID).Scan(&campaign.ID, &campaign.OrganizationID, &campaign.Name, &campaign.Subject, &campaign.HTMLContent, &campaign.TextContent,
+		&campaign.Status, &campaign.TrackingEnabled, &campaign.UTMSource, &campaign.UTMMedium, &campaign.UTMCampaign, &campaign.UTMContent)
+	if err != nil {
+		return fail(fmt.Errorf("campaign: %w", tenant.NotFound(err)))
+	}
+	if campaign.Status != "approved" {
+		return fail(domain.ErrNotApproved)
+	}
+	_, stub := s.emailService.(*StubEmailService)
+	if err := requireProvider(s.emailService != nil && !stub, "email", "EMAIL_PROVIDER"); err != nil {
+		return fail(err)
+	}
+	// Without links nobody could unsubscribe, so nothing starts.
+	if err := s.links.ready(); err != nil {
+		return fail(err)
+	}
+	if strings.TrimSpace(campaign.HTMLContent) == "" && strings.TrimSpace(campaign.TextContent) == "" {
+		return fail(errors.New("the campaign has no content"))
+	}
+	if err := campaignUTM(campaign).check(); err != nil {
+		return fail(err)
+	}
+
+	var lists int
+	err = tx.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM email_campaign_lists ecl JOIN email_lists el ON el.id = ecl.list_id
+		WHERE ecl.campaign_id = $1 AND el.organization_id = $2
+	`, campaignID, orgID).Scan(&lists)
+	if err != nil {
+		return fail(fmt.Errorf("failed to get campaign lists: %w", err))
+	}
+	if lists == 0 {
+		return fail(errors.New("campaign has no linked lists"))
+	}
+
+	// One mail per address, also when it is stored twice with other letter case.
+	rows, err := tx.QueryContext(ctx, `
+		SELECT DISTINCT ON (LOWER(BTRIM(es.email))) es.id, es.email, COALESCE(es.first_name, ''), COALESCE(es.last_name, '')
+		FROM email_subscribers es
+		JOIN email_list_subscribers els ON es.id = els.subscriber_id
+		JOIN email_campaign_lists ecl ON ecl.list_id = els.list_id
+		JOIN email_lists el ON el.id = ecl.list_id AND el.organization_id = es.organization_id
+		WHERE ecl.campaign_id = $1 AND es.organization_id = $2 AND `+mayGetCampaignMail+`
+		ORDER BY LOWER(BTRIM(es.email)), es.created_at, es.id
+	`, campaignID, orgID)
+	if err != nil {
+		return fail(fmt.Errorf("failed to get subscribers: %w", err))
+	}
+	defer rows.Close()
+	var subscribers []recipient
+	for rows.Next() {
+		var sub recipient
+		if err := rows.Scan(&sub.id, &sub.email, &sub.firstName, &sub.lastName); err != nil {
+			return fail(fmt.Errorf("failed to read a subscriber: %w", err))
+		}
+		subscribers = append(subscribers, sub)
+	}
+	if err := rows.Err(); err != nil {
+		return fail(fmt.Errorf("failed to get subscribers: %w", err))
+	}
+	if len(subscribers) == 0 {
+		return fail(ErrNoRecipients)
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE email_campaigns SET status = 'sending', recipient_count = $2, updated_at = NOW() WHERE id = $1
+	`, campaignID, len(subscribers)); err != nil {
+		return fail(fmt.Errorf("failed to update campaign status: %w", err))
+	}
+	if err := tx.Commit(); err != nil {
+		return fail(err)
+	}
+	return campaign, subscribers, nil
+}
+
+func campaignUTM(c domain.EmailCampaign) UTM {
+	return UTM{c.UTMSource, c.UTMMedium, c.UTMCampaign, c.UTMContent}
+}
+
 // ErrNoRecipients means that everybody on the lists left or never agreed.
 var ErrNoRecipients = errors.New("nobody on the lists of this campaign may get it: a person needs recorded consent and must not have unsubscribed")
 
@@ -270,7 +273,7 @@ func (s *EmailCampaignService) sendOne(campaign domain.EmailCampaign, subscriber
 	}
 	// The unsubscribe link is added last, so the click counter does not touch it.
 	htmlContent, textContent, err := withUnsubscribeLink(
-		s.tracked(campaign.HTMLContent, sendID, campaign.TrackingEnabled), campaign.TextContent, link)
+		s.tracked(withUTM(campaign.HTMLContent, campaignUTM(campaign)), sendID, campaign.TrackingEnabled), campaign.TextContent, link)
 	if err != nil {
 		return err
 	}
@@ -673,10 +676,12 @@ func (s *EmailCampaignService) LinkInCampaign(ctx context.Context, sendID, link 
 		return false, nil
 	}
 	var htmlContent, textContent string
+	var utm UTM
 	err = s.db.QueryRowContext(ctx, `
-		SELECT COALESCE(ec.html_content, ''), COALESCE(ec.text_content, '')
+		SELECT COALESCE(ec.html_content, ''), COALESCE(ec.text_content, ''),
+			COALESCE(ec.utm_source, ''), COALESCE(ec.utm_medium, ''), COALESCE(ec.utm_campaign, ''), COALESCE(ec.utm_content, '')
 		FROM email_sends es JOIN email_campaigns ec ON ec.id = es.campaign_id WHERE es.id = $1
-	`, sendID).Scan(&htmlContent, &textContent)
+	`, sendID).Scan(&htmlContent, &textContent, &utm.Source, &utm.Medium, &utm.Campaign, &utm.Content)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -685,8 +690,10 @@ func (s *EmailCampaignService) LinkInCampaign(ctx context.Context, sendID, link 
 	}
 	// A whole link, not the start of a longer one: https://shop.example must not allow https://shop.example.evil
 	for _, found := range campaignLink.FindAllString(html.UnescapeString(htmlContent)+"\n"+textContent, -1) {
-		if found == link || strings.TrimRight(found, ".,;:!?)") == link {
-			return true, nil
+		for _, own := range []string{found, strings.TrimRight(found, ".,;:!?)")} {
+			if own == link || utm.tag(own) == link {
+				return true, nil
+			}
 		}
 	}
 	return false, nil
@@ -702,16 +709,31 @@ func (s *EmailCampaignService) tracked(content, sendID string, enabled bool) str
 		return content
 	}
 	base += "/api/go/v1/email/track"
-	content = mailLink.ReplaceAllStringFunc(content, func(attribute string) string {
-		quote := attribute[len(attribute)-1:]
-		link := html.UnescapeString(attribute[strings.Index(attribute, quote)+1 : len(attribute)-1])
-		return "href=" + quote + html.EscapeString(base+"/click?send_id="+sendID+"&url="+url.QueryEscape(link)) + quote
+	content = replaceLinks(content, func(link string) string {
+		return base + "/click?send_id=" + sendID + "&url=" + url.QueryEscape(link)
 	})
 	pixel := `<img src="` + base + `/open?send_id=` + sendID + `" width="1" height="1" alt="">`
 	if end := strings.LastIndex(strings.ToLower(content), "</body>"); end >= 0 {
 		return content[:end] + pixel + content[end:]
 	}
 	return content + pixel
+}
+
+// withUTM adds the UTM fields to the links that the click counter counts.
+func withUTM(content string, utm UTM) string {
+	if utm == (UTM{}) {
+		return content
+	}
+	return replaceLinks(content, utm.tag)
+}
+
+// replaceLinks changes the address of every web link of a mail.
+func replaceLinks(content string, change func(link string) string) string {
+	return mailLink.ReplaceAllStringFunc(content, func(attribute string) string {
+		quote := attribute[len(attribute)-1:]
+		link := html.UnescapeString(attribute[strings.Index(attribute, quote)+1 : len(attribute)-1])
+		return "href=" + quote + html.EscapeString(change(link)) + quote
+	})
 }
 
 var mailLink = regexp.MustCompile(`(?i)href=(?:"https?://[^"]+"|'https?://[^']+')`)

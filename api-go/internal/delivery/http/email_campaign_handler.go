@@ -51,6 +51,10 @@ func (h *EmailCampaignHandler) SendCampaignEmail(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Campaign not found"})
 			return
 		}
+		if errors.Is(err, domain.ErrNotApproved) {
+			respondCampaignError(c, err, "")
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
