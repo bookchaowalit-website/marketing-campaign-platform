@@ -71,7 +71,8 @@ docker/prod.sh down      # the data stays in the volume marketing-campaign_db_da
   server runs. `/health` of both APIs answers 503 when the database does not (`docker/prod.sh status`).
 - Sign-in is limited per address (10 a minute) and per account (10 in five minutes). The proxy in front
   must write the caller's address into `X-Forwarded-For`, last; Caddy and nginx's
-  `$proxy_add_x_forwarded_for` do.
+  `$proxy_add_x_forwarded_for` do. With a CDN before it, set the header to the visitor address that the
+  CDN gives instead: otherwise all visitors of one CDN machine share a limit.
 - An SMS campaign that ended without a confirmed message says so in its notice and on the SMS page.
 - Never add `--volumes` to `down`: it deletes the database.
 
