@@ -3,6 +3,8 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
@@ -59,7 +61,8 @@ const periodColumns = `id, organization_id, name, period_type, start_date, end_d
 	COALESCE((SELECT SUM(t.amount) FROM budget_transactions t WHERE t.organization_id = p.organization_id AND (
 		t.allocation_id IN (SELECT a.id FROM budget_allocations a WHERE a.period_id = p.id)
 		OR (t.allocation_id IS NULL AND t.transaction_date::date BETWEEN p.start_date AND p.end_date))), 0),
-	status, COALESCE(notes, ''), created_by, created_at, updated_at`
+	status, COALESCE(notes, ''), created_by, created_at, updated_at,
+	COALESCE((SELECT t.currency FROM budget_transactions t WHERE t.organization_id = p.organization_id LIMIT 1), 'USD')`
 
 func (r *budgetPeriodRepository) GetByID(ctx context.Context, organizationID, id string) (*domain.BudgetPeriod, error) {
 	query := `
@@ -85,6 +88,7 @@ func (r *budgetPeriodRepository) GetByID(ctx context.Context, organizationID, id
 		&createdBy,
 		&period.CreatedAt,
 		&period.UpdatedAt,
+		&period.Currency,
 	)
 	if err != nil {
 		return nil, tenant.NotFound(err)
@@ -129,6 +133,7 @@ func (r *budgetPeriodRepository) List(ctx context.Context, organizationID string
 			&createdBy,
 			&period.CreatedAt,
 			&period.UpdatedAt,
+			&period.Currency,
 		)
 		if err != nil {
 			return nil, err
@@ -173,6 +178,12 @@ func (r *budgetPeriodRepository) Delete(ctx context.Context, organizationID, id 
 // Budget Allocation Repository
 // ===========================
 
+// allocationColumns reads an allocation. Its spend is added up from the stored
+// rows, so two spends at the same time cannot lose one.
+const allocationColumns = `id, period_id, channel, channel_category, allocated_amount,
+	COALESCE((SELECT SUM(t.amount) FROM budget_transactions t WHERE t.allocation_id = budget_allocations.id), 0),
+	forecast_amount, COALESCE(notes, ''), created_at, updated_at`
+
 type budgetAllocationRepository struct {
 	db *sql.DB
 }
@@ -216,7 +227,7 @@ func (r *budgetAllocationRepository) Create(ctx context.Context, organizationID 
 
 func (r *budgetAllocationRepository) GetByPeriod(ctx context.Context, organizationID, periodID string) ([]*domain.BudgetAllocation, error) {
 	query := `
-		SELECT id, period_id, channel, channel_category, allocated_amount, spent_amount, forecast_amount, COALESCE(notes, ''), created_at, updated_at
+		SELECT ` + allocationColumns + `
 		FROM budget_allocations
 		WHERE period_id = $1 AND period_id IN (SELECT id FROM budget_periods WHERE organization_id = $2)
 		ORDER BY channel
@@ -257,7 +268,7 @@ func (r *budgetAllocationRepository) GetByPeriod(ctx context.Context, organizati
 
 func (r *budgetAllocationRepository) GetByID(ctx context.Context, organizationID, id string) (*domain.BudgetAllocation, error) {
 	query := `
-		SELECT id, period_id, channel, channel_category, allocated_amount, spent_amount, forecast_amount, COALESCE(notes, ''), created_at, updated_at
+		SELECT ` + allocationColumns + `
 		FROM budget_allocations
 		WHERE id = $1 AND period_id IN (SELECT id FROM budget_periods WHERE organization_id = $2)
 	`
@@ -288,9 +299,9 @@ func (r *budgetAllocationRepository) GetByID(ctx context.Context, organizationID
 func (r *budgetAllocationRepository) Update(ctx context.Context, organizationID string, alloc *domain.BudgetAllocation) error {
 	query := `
 		UPDATE budget_allocations
-		SET channel = $2, channel_category = $3, allocated_amount = $4, spent_amount = $5,
-		    forecast_amount = $6, notes = $7, updated_at = $8
-		WHERE id = $1 AND period_id IN (SELECT id FROM budget_periods WHERE organization_id = $9)
+		SET channel = $2, channel_category = $3, allocated_amount = $4,
+		    forecast_amount = $5, notes = $6, updated_at = $7
+		WHERE id = $1 AND period_id IN (SELECT id FROM budget_periods WHERE organization_id = $8)
 	`
 	alloc.UpdatedAt = time.Now()
 
@@ -304,7 +315,6 @@ func (r *budgetAllocationRepository) Update(ctx context.Context, organizationID 
 		alloc.Channel,
 		alloc.ChannelCategory,
 		alloc.AllocatedAmount,
-		alloc.SpentAmount,
 		forecastAmt,
 		alloc.Notes,
 		alloc.UpdatedAt,
@@ -354,7 +364,31 @@ func (r *budgetTransactionRepository) Create(ctx context.Context, txn *domain.Bu
 		vendor = *txn.Vendor
 	}
 
-	_, err := r.db.ExecContext(ctx, query,
+	// An organization works in one currency, or the totals would add unlike money.
+	// The lock makes two first spends wait for each other.
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, txn.OrganizationID); err != nil {
+		return err
+	}
+	var used string
+	err = tx.QueryRowContext(ctx, `SELECT currency FROM budget_transactions WHERE organization_id = $1 LIMIT 1`, txn.OrganizationID).Scan(&used)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	switch {
+	case txn.Currency == "" && used != "":
+		txn.Currency = used
+	case txn.Currency == "":
+		txn.Currency = "USD"
+	case used != "" && used != txn.Currency:
+		return fmt.Errorf("%w: %s", domain.ErrOtherCurrency, used)
+	}
+
+	if _, err := tx.ExecContext(ctx, query,
 		txn.ID,
 		txn.OrganizationID,
 		campaignID,
@@ -367,8 +401,10 @@ func (r *budgetTransactionRepository) Create(ctx context.Context, txn *domain.Bu
 		invoiceNumber,
 		vendor,
 		txn.CreatedAt,
-	)
-	return err
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (r *budgetTransactionRepository) List(ctx context.Context, organizationID string, limit, offset int) ([]*domain.BudgetTransaction, error) {

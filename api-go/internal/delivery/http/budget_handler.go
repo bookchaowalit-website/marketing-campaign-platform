@@ -1,8 +1,11 @@
 package http
 
 import (
+	"errors"
 	"net/http"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/application/dto"
@@ -11,6 +14,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
+
+var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
 
 // BudgetHandler handles HTTP requests for budget planning
 type BudgetHandler struct {
@@ -102,6 +107,7 @@ func (h *BudgetHandler) ListBudgetPeriods(c *gin.Context) {
 			TotalBudget:    p.TotalBudget,
 			TotalAllocated: p.TotalAllocated,
 			TotalSpent:     p.TotalSpent,
+			Currency:       p.Currency,
 			Status:         p.Status,
 			Notes:          p.Notes,
 			CreatedAt:      p.CreatedAt.Format("2006-01-02 15:04:05"),
@@ -153,6 +159,7 @@ func (h *BudgetHandler) GetBudgetPeriod(c *gin.Context) {
 		TotalBudget:    period.TotalBudget,
 		TotalAllocated: period.TotalAllocated,
 		TotalSpent:     period.TotalSpent,
+		Currency:       period.Currency,
 		Status:         period.Status,
 		Notes:          period.Notes,
 		Allocations:    allocResponses,
@@ -226,9 +233,6 @@ func (h *BudgetHandler) UpdateBudgetAllocation(c *gin.Context) {
 	if req.AllocatedAmount > 0 {
 		alloc.AllocatedAmount = req.AllocatedAmount
 	}
-	if req.SpentAmount > 0 {
-		alloc.SpentAmount = req.SpentAmount
-	}
 	if req.ForecastAmount != nil {
 		alloc.ForecastAmount = req.ForecastAmount
 	}
@@ -263,9 +267,11 @@ func (h *BudgetHandler) RecordTransaction(c *gin.Context) {
 		return
 	}
 
-	currency := req.Currency
-	if currency == "" {
-		currency = "USD"
+	// Empty: the currency already in use.
+	currency := strings.ToUpper(strings.TrimSpace(req.Currency))
+	if currency != "" && !currencyCode.MatchString(currency) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "currency must be a three-letter code such as USD"})
+		return
 	}
 
 	txn := &domain.BudgetTransaction{
@@ -283,6 +289,10 @@ func (h *BudgetHandler) RecordTransaction(c *gin.Context) {
 	}
 
 	if err := h.service.RecordTransaction(c.Request.Context(), txn); err != nil {
+		if errors.Is(err, domain.ErrOtherCurrency) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		respondError(c, err, "Allocation or campaign not found")
 		return
 	}

@@ -246,10 +246,10 @@ export default function BudgetPage() {
                             <TableCell><Typography fontWeight="medium">{period.name}</Typography></TableCell>
                             <TableCell>{formatDate(period.start_date)}</TableCell>
                             <TableCell>{period.end_date ? formatDate(period.end_date) : 'Ongoing'}</TableCell>
-                            <TableCell>{formatCurrency(period.total_budget || 0)}</TableCell>
-                            <TableCell>{formatCurrency(period.total_allocated || 0)}</TableCell>
-                            <TableCell>{formatCurrency(period.total_spent || 0)}</TableCell>
-                            <TableCell>{formatCurrency((period.total_budget || 0) - (period.total_allocated || 0))}</TableCell>
+                            <TableCell>{formatCurrency(period.total_budget || 0, period.currency)}</TableCell>
+                            <TableCell>{formatCurrency(period.total_allocated || 0, period.currency)}</TableCell>
+                            <TableCell>{formatCurrency(period.total_spent || 0, period.currency)}</TableCell>
+                            <TableCell>{formatCurrency((period.total_budget || 0) - (period.total_allocated || 0), period.currency)}</TableCell>
                             <TableCell>
                               <Chip label={period.status || 'active'} size="small"
                                 color={period.status === 'active' ? 'success' : period.status === 'closed' ? 'default' : 'warning'}
@@ -313,7 +313,7 @@ export default function BudgetPage() {
                             <TableCell>{campaignOptions.find((c: any) => c.id === tx.campaign_id)?.name ?? '-'}</TableCell>
                             <TableCell>
                               <Typography fontWeight="medium" color="error.main">
-                                {formatCurrency(tx.amount || 0)}
+                                {formatCurrency(tx.amount || 0, tx.currency)}
                               </Typography>
                             </TableCell>
                             <TableCell>{tx.description || '-'}</TableCell>

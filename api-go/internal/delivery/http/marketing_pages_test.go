@@ -52,3 +52,66 @@ func TestClearedCalendarFieldsAreSaved(t *testing.T) {
 		t.Errorf("title %v", saved["title"])
 	}
 }
+
+func TestABudgetKeepsOneCurrency(t *testing.T) {
+	api := newIsolationAPI(t)
+	me := api.newEmptyTenant(t, "currency")
+	var month struct {
+		ID       string `json:"id"`
+		Currency string `json:"currency"`
+	}
+	api.call(t, 201, "POST", "/api/v1/budget/periods", me.bearer, map[string]any{
+		"name": "Year", "period_type": "custom", "start_date": "2020-01-01", "end_date": "2099-12-31", "total_budget": 1000}, &month)
+	spend := func(status int, currency string) {
+		t.Helper()
+		api.call(t, status, "POST", "/api/v1/budget/transactions", me.bearer, map[string]any{"channel": "email", "amount": 1, "currency": currency}, nil)
+	}
+	spend(400, "baht")
+	spend(201, "thb")
+	spend(400, "USD")
+	spend(201, "") // the web names none: the currency in use
+	var list struct {
+		Periods []struct {
+			Currency string  `json:"currency"`
+			Spent    float64 `json:"total_spent"`
+		} `json:"periods"`
+	}
+	api.call(t, 200, "GET", "/api/v1/budget/periods", me.bearer, nil, &list)
+	if len(list.Periods) != 1 || list.Periods[0].Currency != "THB" || list.Periods[0].Spent != 2 {
+		t.Errorf("periods: %+v", list.Periods)
+	}
+}
+
+func TestSpendsAtTheSameTimeAllCount(t *testing.T) {
+	api := newIsolationAPI(t)
+	me := api.newTenant(t, "spends")
+	spent := func() float64 {
+		var period struct {
+			Allocations []struct {
+				Spent float64 `json:"spent_amount"`
+			} `json:"allocations"`
+		}
+		api.call(t, 200, "GET", "/api/v1/budget/periods/"+me.ids["period"], me.bearer, nil, &period)
+		if len(period.Allocations) != 1 {
+			t.Fatalf("allocations: %+v", period.Allocations)
+		}
+		return period.Allocations[0].Spent
+	}
+	const spends = 10
+	before := spent()
+	codes := make(chan int, spends)
+	for range spends {
+		go func() {
+			codes <- api.request(t, "POST", "/api/v1/budget/transactions", me.bearer,
+				map[string]any{"channel": "email", "amount": 1, "allocation_id": me.ids["allocation"]}).Code
+		}()
+	}
+	for range spends {
+		if code := <-codes; code != 201 {
+			t.Fatalf("status %d", code)
+		}
+	}
+	if got := spent() - before; got != spends {
+		t.Errorf("%d spends added %v", spends, got)
+	}
+}
