@@ -66,6 +66,8 @@ services:
       PGPASSWORD: ${POSTGRES_PASSWORD:?missing in the env file}
       JWT_SECRET: ${JWT_SECRET:?missing in the env file}
       FRONTEND_URL: ${FRONTEND_URL:?missing in the env file}
+      # Signs unsubscribe links. Empty: a key made from JWT_SECRET, and then changing JWT_SECRET breaks links in sent mail.
+      UNSUBSCRIBE_SIGNING_KEY: ${UNSUBSCRIBE_SIGNING_KEY:-}
       # Optional providers. Empty means off.
       EMAIL_PROVIDER: ${EMAIL_PROVIDER:-}
       EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-}

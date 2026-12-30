@@ -1,6 +1,6 @@
 // The way of a new customer through the running platform: web, Go API, Python API and PostgreSQL.
 import {
-  account, capture, expect, expectNoSidewaysScroll, makeAdmin, openPage, resume, session, signIn, signUp, submitSignIn, test, type Session,
+  account, callApi, capture, expect, expectNoSidewaysScroll, makeAdmin, openPage, resume, session, signIn, signUp, submitSignIn, test, type Session,
 } from './support'
 
 test.describe.configure({ mode: 'serial' })
@@ -95,6 +95,62 @@ test('create a campaign and see it after a reload', async ({ page }) => {
   await expect(page.getByRole('row', { name: campaign })).toBeVisible()
   await expect(page.getByText('No revenue recorded yet')).toBeVisible()
   await capture(page, 'dashboard')
+})
+
+test('a mail campaign goes out only after an approval, and an edit takes the approval back', async ({ page, allowError }) => {
+  allowError(/status of 4\d\d .*\/send\)/) // the refusals below
+  await resume(page, firstSession)
+  await openPage(page, '/email-campaigns')
+  const list = `Readers ${first.name}`
+  expect((await callApi(page, 'POST', '/api/go/v1/email/lists', { name: list })).status).toBeLessThan(300)
+
+  const mail = `Newsletter ${first.name}`
+  await openPage(page, '/email-campaigns')
+  await page.getByRole('button', { name: 'New Campaign' }).first().click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Campaign Name').fill(mail)
+  await dialog.getByLabel('Subject Line').fill('What is new')
+  await dialog.getByLabel('Select Lists').click()
+  await page.getByRole('option', { name: list }).click()
+  await page.keyboard.press('Escape')
+  await dialog.getByLabel('Content (HTML)').fill('<p>Hello</p>')
+  const answer = page.waitForResponse((response) => response.url().endsWith('/v1/email/campaigns') && response.request().method() === 'POST')
+  await dialog.getByRole('button', { name: 'Create Campaign' }).click()
+  const mailId = (await (await answer).json()).id
+  expect(mailId).toBeTruthy()
+
+  const refusesToSend = async () => {
+    const { status } = await callApi(page, 'POST', `/api/go/v1/email/campaigns/${mailId}/send`)
+    expect(status).toBeGreaterThanOrEqual(400)
+    expect(status).toBeLessThan(500)
+  }
+  const row = page.getByRole('row', { name: mail })
+  await expect(row).toContainText('Draft')
+  await refusesToSend()
+
+  await row.getByRole('button', { name: `Submit ${mail}` }).click()
+  await expect(row).toContainText('Awaiting approval')
+  await refusesToSend()
+  await capture(page, 'email-awaiting-approval')
+
+  await row.getByRole('button', { name: `Approve ${mail}` }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Approve' }).click()
+  await expect(row).toContainText(`Approved by ${first.name}`)
+  await page.reload()
+  await expect(row).toContainText(`Approved by ${first.name}`)
+
+  await row.getByRole('button', { name: `Edit ${mail}` }).click()
+  await page.getByRole('dialog').getByLabel('Subject Line').fill('Something else')
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click()
+  await expect(row).toContainText('Draft')
+  await refusesToSend()
+})
+
+test('a made-up unsubscribe link says so and changes nothing', async ({ page, allowError }) => {
+  allowError(/status of 40[04] .*unsubscribe/)
+  await page.goto('/unsubscribe?token=not-a-link')
+  await expect(page.getByText('This unsubscribe link is not valid.')).toBeVisible()
+  await capture(page, 'unsubscribe-invalid')
 })
 
 const pages = [

@@ -29,6 +29,7 @@ docker/prod.sh check                         # says what is missing
 |---|---|---|
 | `POSTGRES_PASSWORD` | yes | `openssl rand -hex 32`. Used when the database is first created; changing it later also needs `ALTER ROLE` |
 | `JWT_SECRET` | yes | `openssl rand -hex 32`. Changing it signs everyone out |
+| `UNSUBSCRIBE_SIGNING_KEY` | advised | `openssl rand -hex 32`. Signs the unsubscribe links. Without it, changing `JWT_SECRET` breaks the links in sent mail |
 | `FRONTEND_URL` | yes | The address people open, for links in mail |
 | `WEB_PORT` | no | Port on this machine, 3000 if empty |
 | `EMAIL_PROVIDER`, `EMAIL_FROM_ADDRESS`, `EMAIL_FROM_NAME` | no | `sendgrid` or `ses`. Without it campaigns are refused, and links to reset a password are only in the `api-go` log |

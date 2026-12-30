@@ -72,6 +72,14 @@ export type Session = Record<string, string>
 
 export const session = (page: Page): Promise<Session> => page.evaluate(() => ({ ...localStorage }) as Record<string, string>)
 
+/** Calls the API from the open page, signed in as the page is. Returns the status and the answer. */
+export const callApi = (page: Page, method: string, path: string, body?: object) => page.evaluate(async ([method, path, body]) => {
+  const headers = new Headers({ 'Content-Type': 'application/json' })
+  headers.set('Authorization', ['Bearer', localStorage.getItem('token')].join(' '))
+  const response = await fetch(path as string, { method: method as string, headers, body: body ? JSON.stringify(body) : undefined })
+  return { status: response.status, data: await response.json().catch(() => null) }
+}, [method, path, body] as const)
+
 /** Continue a session of an earlier test, without another sign-in call. */
 export async function resume(page: Page, saved: Session) {
   await page.goto('/login')
