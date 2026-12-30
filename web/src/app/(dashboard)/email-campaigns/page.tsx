@@ -187,9 +187,10 @@ export default function EmailCampaignsPage() {
                         <TableCell sx={{ minWidth: 150 }}>
                           <TableSortLabel active={orderBy === 'name'} direction={order} onClick={() => handleSort('name')}>Name</TableSortLabel>
                         </TableCell>
+                        <TableCell>Status</TableCell>
+                        <TableCell>Actions</TableCell>
                         <TableCell>Subject</TableCell>
                         <TableCell>Planned budget</TableCell>
-                        <TableCell>Status</TableCell>
                         <TableCell>
                           <TableSortLabel active={orderBy === 'sent'} direction={order} onClick={() => handleSort('sent')}>Sent</TableSortLabel>
                         </TableCell>
@@ -202,7 +203,6 @@ export default function EmailCampaignsPage() {
                         <TableCell>
                           <TableSortLabel active={orderBy === 'click_rate'} direction={order} onClick={() => handleSort('click_rate')}>Click Rate</TableSortLabel>
                         </TableCell>
-                        <TableCell>Actions</TableCell>
                       </TableRow>
                     </TableHead>
                     <TableBody>
@@ -216,17 +216,9 @@ export default function EmailCampaignsPage() {
                         sortedCampaigns.map((campaign: any) => (
                           <TableRow key={campaign.id} hover>
                             <TableCell><Typography fontWeight="medium">{campaign.name}</Typography></TableCell>
-                            <TableCell>{campaign.subject}</TableCell>
-                            <TableCell>{formatNumber(campaign.planned_budget)}</TableCell>
                             <TableCell>
                               <CampaignStatus campaign={campaign} />
                             </TableCell>
-                            <TableCell>{campaign.sent}</TableCell>
-                            <TableCell>{campaign.opened}</TableCell>
-                            <TableCell>{campaign.clicked}</TableCell>
-                            <TableCell>{campaign.bounced}</TableCell>
-                            <TableCell>{campaign.open_rate?.toFixed(1)}%</TableCell>
-                            <TableCell>{campaign.click_rate?.toFixed(1)}%</TableCell>
                             <TableCell>
                               <CampaignActions
                                 kind="email" campaign={campaign} canApprove={campaignsData?.can_approve === true} queryKey="email-campaigns"
@@ -239,6 +231,14 @@ export default function EmailCampaignsPage() {
                                 </IconButton>
                               )}
                             </TableCell>
+                            <TableCell>{campaign.subject}</TableCell>
+                            <TableCell>{campaign.planned_budget.toLocaleString()}</TableCell>
+                            <TableCell>{campaign.sent}</TableCell>
+                            <TableCell>{campaign.opened}</TableCell>
+                            <TableCell>{campaign.clicked}</TableCell>
+                            <TableCell>{campaign.bounced}</TableCell>
+                            <TableCell>{campaign.open_rate?.toFixed(1)}%</TableCell>
+                            <TableCell>{campaign.click_rate?.toFixed(1)}%</TableCell>
                           </TableRow>
                         ))
                       )}

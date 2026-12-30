@@ -313,9 +313,10 @@ export default function SMSPage() {
                         <TableCell sx={{ minWidth: 150 }}>
                           <TableSortLabel active={orderBy === 'name'} direction={order} onClick={() => handleSort('name')}>Name</TableSortLabel>
                         </TableCell>
+                        <TableCell>Status</TableCell>
+                        <TableCell>Actions</TableCell>
                         <TableCell>List</TableCell>
                         <TableCell>Message</TableCell>
-                        <TableCell>Status</TableCell>
                         <TableCell>
                           <TableSortLabel active={orderBy === 'sent'} direction={order} onClick={() => handleSort('sent')}>Sent</TableSortLabel>
                         </TableCell>
@@ -328,7 +329,6 @@ export default function SMSPage() {
                         <TableCell>
                           <TableSortLabel active={orderBy === 'cost'} direction={order} onClick={() => handleSort('cost')}>Cost</TableSortLabel>
                         </TableCell>
-                        <TableCell>Actions</TableCell>
                       </TableRow>
                     </TableHead>
                     <TableBody>
@@ -342,23 +342,23 @@ export default function SMSPage() {
                         sortedCampaigns.map((campaign: any) => (
                           <TableRow key={campaign.id} hover>
                             <TableCell><Typography fontWeight="medium">{campaign.name}</Typography></TableCell>
-                            <TableCell>{campaign.list_name || '-'}</TableCell>
-                            <TableCell>
-                              <Typography noWrap sx={{ maxWidth: 200 }}>{campaign.message}</Typography>
-                            </TableCell>
                             <TableCell>
                               <CampaignStatus campaign={campaign} />
                             </TableCell>
-                            <TableCell>{campaign.sent}</TableCell>
-                            <TableCell>{campaign.delivered}</TableCell>
-                            <TableCell>{campaign.failed}</TableCell>
-                            <TableCell>{formatCurrency(campaign.cost)}</TableCell>
                             <TableCell>
                               <CampaignActions
                                 kind="sms" campaign={campaign} canApprove={campaignsData?.can_approve === true} queryKey="sms-campaigns"
                                 onEdit={() => editCampaign(campaign)} send={smsApi.sendCampaign}
                               />
                             </TableCell>
+                            <TableCell>{campaign.list_name || '-'}</TableCell>
+                            <TableCell>
+                              <Typography noWrap sx={{ maxWidth: 200 }}>{campaign.message}</Typography>
+                            </TableCell>
+                            <TableCell>{campaign.sent}</TableCell>
+                            <TableCell>{campaign.delivered}</TableCell>
+                            <TableCell>{campaign.failed}</TableCell>
+                            <TableCell>{formatCurrency(campaign.cost)}</TableCell>
                           </TableRow>
                         ))
                       )}

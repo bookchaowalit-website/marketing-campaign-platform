@@ -102,6 +102,7 @@ export default function DashboardLayout({
             ml: { md: `${SIDEBAR_WIDTH}px` },
             boxShadow: 'none',
             bgcolor: 'background.paper',
+            color: 'text.primary',
             borderBottom: '1px solid',
             borderColor: 'divider',
           }}
