@@ -16,12 +16,12 @@ interface Competitor {
   competitor_name: string
   domain: string
   type: string
-  market_share: number
-  seo_score: number
-  sem_spend: number
-  keywords: number
-  backlinks: number
-  social_followers: number
+  market_share: number | null
+  seo_score: number | null
+  sem_spend: number | null
+  keywords: number | null
+  backlinks: number | null
+  social_followers: number | null
 }
 
 interface MarketOverview {
@@ -70,12 +70,12 @@ export default function CompetitorsPage() {
     setEditing(comp)
     setForm({ competitor_name: comp.competitor_name, domain: comp.domain, type: comp.type })
     setMetrics({
-      market_share: String(comp.market_share),
-      seo_score: String(comp.seo_score),
-      sem_spend: String(comp.sem_spend),
-      keywords: String(comp.keywords),
-      backlinks: String(comp.backlinks),
-      social_followers: String(comp.social_followers),
+      market_share: String(comp.market_share ?? ''),
+      seo_score: String(comp.seo_score ?? ''),
+      sem_spend: String(comp.sem_spend ?? ''),
+      keywords: String(comp.keywords ?? ''),
+      backlinks: String(comp.backlinks ?? ''),
+      social_followers: String(comp.social_followers ?? ''),
     })
     setOpenDialog(true)
   }
@@ -198,14 +198,14 @@ export default function CompetitorsPage() {
                 <Grid item xs={6} sm={3} key={i}>
                   <Paper sx={{ p: 2, textAlign: 'center', bgcolor: 'grey.50' }}>
                     <Typography variant="h5" fontWeight="bold" color="primary">
-                      {comp.market_share}%
+                      {comp.market_share ?? '–'}%
                     </Typography>
                     <Typography variant="body2" color="text.secondary">
                       {comp.competitor_name}
                     </Typography>
                     <LinearProgress
                       variant="determinate"
-                      value={comp.market_share}
+                      value={comp.market_share ?? 0}
                       sx={{ mt: 1, height: 8, borderRadius: 4 }}
                     />
                   </Paper>
@@ -253,22 +253,22 @@ export default function CompetitorsPage() {
                         <TableCell>
                           <Chip label={comp.type} size="small" color={getTypeColor(comp.type)} />
                         </TableCell>
-                        <TableCell>{comp.market_share}%</TableCell>
+                        <TableCell>{comp.market_share ?? '–'}%</TableCell>
                         <TableCell>
                           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                             <LinearProgress
                               variant="determinate"
-                              value={comp.seo_score}
+                              value={comp.seo_score ?? 0}
                               sx={{ width: 60, height: 6, borderRadius: 3 }}
-                              color={comp.seo_score >= 80 ? 'success' : 'warning'}
+                              color={(comp.seo_score ?? 0) >= 80 ? 'success' : 'warning'}
                             />
-                            <Typography variant="body2">{comp.seo_score}</Typography>
+                            <Typography variant="body2">{comp.seo_score ?? '–'}</Typography>
                           </Box>
                         </TableCell>
-                        <TableCell>{formatNumber(comp.keywords)}</TableCell>
-                        <TableCell>{formatNumber(comp.backlinks)}</TableCell>
-                        <TableCell>{formatCurrency(comp.sem_spend)}</TableCell>
-                        <TableCell>{formatNumber(comp.social_followers)}</TableCell>
+                        <TableCell>{comp.keywords == null ? '–' : formatNumber(comp.keywords)}</TableCell>
+                        <TableCell>{comp.backlinks == null ? '–' : formatNumber(comp.backlinks)}</TableCell>
+                        <TableCell>{comp.sem_spend == null ? '–' : formatCurrency(comp.sem_spend)}</TableCell>
+                        <TableCell>{comp.social_followers == null ? '–' : formatNumber(comp.social_followers)}</TableCell>
                         <TableCell>
                           <IconButton size="small" onClick={() => openEdit(comp)} title="Edit" aria-label={`Edit competitor ${comp.competitor_name}`}>
                             <EditIcon fontSize="small" />

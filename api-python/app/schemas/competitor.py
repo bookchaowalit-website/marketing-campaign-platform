@@ -60,13 +60,13 @@ class CompetitorResponse(BaseModel):
     domain: str
     type: CompetitorType
     id: UUID
-    market_share: float
-    seo_score: int
-    sem_spend: float
-    keywords: int
-    backlinks: int
-    social_followers: int
-    last_analyzed: datetime
+    market_share: Optional[float] = None
+    seo_score: Optional[int] = None
+    sem_spend: Optional[float] = None
+    keywords: Optional[int] = None
+    backlinks: Optional[int] = None
+    social_followers: Optional[int] = None
+    last_analyzed: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
     

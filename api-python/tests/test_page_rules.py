@@ -51,3 +51,18 @@ def test_providers_that_do_not_work_are_not_called_connected(monkeypatch):
     monkeypatch.setenv("AHREFS_API_TOKEN", uuid.uuid4().hex)
     monkeypatch.setenv("SEMRUSH_API_KEY", uuid.uuid4().hex)
     assert SEODataService().get_available_sources() == []
+
+
+def test_a_row_without_figures_does_not_break_the_pages(client, engine, tenant):
+    caller = tenant("empty")
+    columns = ("market_share", "seo_score", "sem_spend", "keywords", "backlinks", "social_followers", "last_analyzed")
+    with engine.begin() as connection:
+        connection.execute(
+            text(f"UPDATE competitors SET {', '.join(f'{c} = NULL' for c in columns)} WHERE id = :id"),
+            {"id": str(caller.competitor)},
+        )
+    listed = client.get(COMPETITORS, headers=caller.headers)
+    assert listed.status_code == 200, listed.text
+    assert listed.json()[0]["seo_score"] is None
+    for path in ("/market/overview", f"/{caller.competitor}/analyze"):
+        assert client.get(COMPETITORS + path, headers=caller.headers).status_code == 200, path
