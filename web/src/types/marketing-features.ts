@@ -6,6 +6,7 @@ export interface EmailList {
   description: string
   status: string
   subscriber_count: number
+  mailable_count: number
   created_at: string
 }
 
@@ -16,7 +17,19 @@ export interface EmailSubscriber {
   last_name: string
   status: string
   source: string
+  consent_state: 'unknown' | 'granted' | 'withdrawn'
+  consent_source: string
+  consent_wording_version: string
+  consent_at: string | null
+  consent_withdrawn_at: string | null
   created_at: string
+}
+
+/** The evidence that a person agreed to get marketing mail. */
+export interface ConsentEvidence {
+  source: string
+  wording_version: string
+  obtained_at: string
 }
 
 export interface EmailCampaign {

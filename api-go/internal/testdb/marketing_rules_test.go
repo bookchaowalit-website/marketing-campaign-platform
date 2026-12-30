@@ -54,3 +54,19 @@ func TestPeopleWhoLeftBeforeStayOut(t *testing.T) {
 	r.exec(`UPDATE email_subscribers SET status = 'unsubscribed' WHERE email = 'In@example.test'`)
 	r.want("3", `SELECT COUNT(*) FROM email_suppressions`)
 }
+
+func TestNobodyBecomesConsentedByMigration(t *testing.T) {
+	r := rules{t, OpenEmpty(t)}
+	Migrate(t, r.db, "", "020")
+	org := uuid.NewString()
+	r.exec(`INSERT INTO organizations (id, name, slug) VALUES ($1, 'One', 'one')`, org)
+	for address, status := range map[string]string{"in@example.test": "active", "out@example.test": "unsubscribed", "new@example.test": "pending"} {
+		r.exec(`INSERT INTO email_subscribers (organization_id, email, status) VALUES ($1, $2, $3)`, org, address, status)
+	}
+	Apply(t, r.db, "021_email_consent.up.sql")
+	const states = `SELECT string_agg(email || ' ' || consent_state, ', ' ORDER BY email) FROM email_subscribers`
+	const want = "in@example.test unknown, new@example.test unknown, out@example.test withdrawn"
+	r.want(want, states)
+	r.again("021_email_consent")
+	r.want(want, states)
+}

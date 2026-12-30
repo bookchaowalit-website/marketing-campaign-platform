@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/application/service"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
 	"github.com/gin-gonic/gin"
 )
 
@@ -83,14 +84,15 @@ func (h *MarketingFeaturesHandler) AddSubscriber(c *gin.Context) {
 		LastName  string   `json:"last_name"`
 		Source    string   `json:"source"`
 		ListIDs   []string `json:"list_ids"`
+		Consent   *consentRequest `json:"consent"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	subscriber, err := h.emailService.AddSubscriber(c.Request.Context(), organizationID(c), req.Email, req.FirstName, req.LastName, req.Source, req.ListIDs)
-	if errors.Is(err, service.ErrInvalidEmailAddress) {
+	subscriber, err := h.emailService.AddSubscriber(c.Request.Context(), organizationID(c), req.Email, req.FirstName, req.LastName, req.Source, req.ListIDs, req.Consent.from(c))
+	if errors.Is(err, service.ErrInvalidEmailAddress) || errors.Is(err, service.ErrInvalidConsent) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
@@ -100,6 +102,40 @@ func (h *MarketingFeaturesHandler) AddSubscriber(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusCreated, subscriber)
+}
+
+// consentRequest is the evidence of consent in a request.
+type consentRequest struct {
+	Source         string    `json:"source"`
+	WordingVersion string    `json:"wording_version"`
+	ObtainedAt     time.Time `json:"obtained_at"`
+}
+
+func (r *consentRequest) from(c *gin.Context) *domain.EmailConsent {
+	if r == nil {
+		return nil
+	}
+	return &domain.EmailConsent{Source: r.Source, WordingVersion: r.WordingVersion, ObtainedAt: r.ObtainedAt, RecordedBy: c.GetString("user_id")}
+}
+
+// RecordConsent handles POST /api/v1/email/subscribers/:id/consent
+func (h *MarketingFeaturesHandler) RecordConsent(c *gin.Context) {
+	var req consentRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	subscriber, err := h.emailService.RecordConsent(c.Request.Context(), organizationID(c), c.Param("id"), req.from(c))
+	switch {
+	case errors.Is(err, service.ErrInvalidConsent):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	case errors.Is(err, service.ErrConsentWithdrawn):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case err != nil:
+		respondError(c, err, "Subscriber not found")
+	default:
+		c.JSON(http.StatusOK, subscriber)
+	}
 }
 
 // GetSubscribers handles GET /api/v1/email/subscribers

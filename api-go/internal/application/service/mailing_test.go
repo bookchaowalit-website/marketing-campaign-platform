@@ -1,17 +1,26 @@
 package service
 
-import "context"
+import (
+	"context"
+	"time"
+
+	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
+)
 
 // The steps between an address and a mail that went out, for the tests of this package.
 
-// add puts a person on the list and returns the subscriber's ID.
+// add puts a person who agreed to get mail on the list and returns the subscriber's ID.
 func (m *mailing) add(address string) string {
 	m.Helper()
-	person, err := m.people.AddSubscriber(context.Background(), m.org, address, "", "", "import", []string{m.list})
+	person, err := m.people.AddSubscriber(context.Background(), m.org, address, "", "", "import", []string{m.list}, m.consent())
 	if err != nil {
 		m.Fatal(err)
 	}
 	return person.ID
+}
+
+func (m *mailing) consent() *domain.EmailConsent {
+	return &domain.EmailConsent{Source: "signup form", WordingVersion: "2026-01", ObtainedAt: time.Now().Add(-time.Hour), RecordedBy: m.user}
 }
 
 func (m *mailing) newCampaign(content string) string {

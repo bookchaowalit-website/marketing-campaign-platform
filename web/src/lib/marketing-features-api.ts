@@ -2,6 +2,7 @@ import { apiGo } from './api'
 import {
   EmailList,
   EmailSubscriber,
+  ConsentEvidence,
   EmailCampaign,
   SocialPost,
   LandingPage,
@@ -29,8 +30,13 @@ export const marketingApi = {
     return response.data
   },
 
-  addSubscriber: async (data: { email: string; first_name?: string; last_name?: string; source?: string; list_ids?: string[] }): Promise<EmailSubscriber> => {
+  addSubscriber: async (data: { email: string; first_name?: string; last_name?: string; source?: string; list_ids?: string[]; consent?: ConsentEvidence }): Promise<EmailSubscriber> => {
     const response = await apiGo.post('/v1/email/subscribers', data)
+    return response.data
+  },
+
+  recordConsent: async (id: string, evidence: ConsentEvidence): Promise<EmailSubscriber> => {
+    const response = await apiGo.post(`/v1/email/subscribers/${id}/consent`, evidence)
     return response.data
   },
 

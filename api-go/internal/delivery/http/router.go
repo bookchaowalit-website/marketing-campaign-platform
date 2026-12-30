@@ -391,6 +391,7 @@ func NewRouter(db *sql.DB) *Router {
 				email.POST("/lists", marketingHandler.CreateEmailList)
 				email.GET("/subscribers", marketingHandler.GetSubscribers)
 				email.POST("/subscribers", marketingHandler.AddSubscriber)
+				email.POST("/subscribers/:id/consent", marketingHandler.RecordConsent)
 				email.GET("/campaigns", marketingHandler.GetEmailCampaigns)
 				email.POST("/campaigns", marketingHandler.CreateEmailCampaign)
 

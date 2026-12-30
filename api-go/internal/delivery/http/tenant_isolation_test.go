@@ -108,6 +108,7 @@ var routeCases = map[string]routeCase{
 	"POST /api/v1/email/lists":                  {body: map[string]any{"name": "New"}, creates: "email_lists"},
 	"GET /api/v1/email/subscribers":             {list: true},
 	"POST /api/v1/email/subscribers":            {body: map[string]any{"email": "new@example.test"}, refs: map[string]string{"list_ids[]": "list"}, creates: "email_subscribers"},
+	"POST /api/v1/email/subscribers/:id/consent": {path: "/email/subscribers/{subscriber}/consent", body: map[string]any{"source": "form", "wording_version": "v1", "obtained_at": "2026-11-01T09:00:00Z"}},
 	"GET /api/v1/email/campaigns":               {list: true},
 	"POST /api/v1/email/campaigns":              {body: map[string]any{"name": "New", "subject": "Hello"}, refs: map[string]string{"list_ids[]": "list"}, creates: "email_campaigns"},
 	"POST /api/v1/email/campaigns/:id/send":     {path: "/email/campaigns/{email-campaign}/send"},

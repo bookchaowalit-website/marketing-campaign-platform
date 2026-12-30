@@ -270,7 +270,7 @@ func (api *isolationAPI) newTenant(t *testing.T, name string) *tenant {
 	add("sync-log", "external_affiliate_sync_logs", row{"account_id": account, "platform": "custom", "sync_type": "full", "status": "success", "started_at": now, "completed_at": now, "duration_ms": 5})
 
 	list := add("list", "email_lists", nil)
-	subscriber := add("subscriber", "email_subscribers", row{"email": x.marker + "@subscriber.example.test"})
+	subscriber := add("subscriber", "email_subscribers", row{"email": x.marker + "@subscriber.example.test", "consent_state": "granted", "consent_at": now})
 	api.exec(t, `INSERT INTO email_list_subscribers (list_id, subscriber_id) VALUES ($1, $2)`, list, subscriber)
 	first := add("email-campaign", "email_campaigns", row{"status": "draft", "delivered_count": 1, "html_content": "<p>" + x.marker + "</p>"})
 	second := add("email-campaign-2", "email_campaigns", row{"status": "draft", "delivered_count": 1})

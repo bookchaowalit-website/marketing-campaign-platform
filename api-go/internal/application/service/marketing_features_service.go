@@ -10,6 +10,7 @@ import (
 	"net/mail"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
 	"github.com/bookmarketing/marketing-saas/api-go/internal/infrastructure/tenant"
@@ -55,8 +56,11 @@ func (s *EmailMarketingService) CreateList(ctx context.Context, orgID, name, des
 
 // GetLists retrieves all email lists for an organization
 func (s *EmailMarketingService) GetLists(ctx context.Context, orgID string) ([]*domain.EmailList, error) {
-	query := `SELECT id, organization_id, name, description, status, subscriber_count, created_at, updated_at 
-	          FROM email_lists WHERE organization_id = $1 ORDER BY created_at DESC`
+	query := `SELECT l.id, l.organization_id, l.name, COALESCE(l.description, ''), l.status, l.subscriber_count,
+	              (SELECT COUNT(DISTINCT LOWER(BTRIM(es.email))) FROM email_list_subscribers els JOIN email_subscribers es ON es.id = els.subscriber_id
+	               WHERE els.list_id = l.id AND es.organization_id = l.organization_id AND ` + mayGetCampaignMail + `),
+	              l.created_at, l.updated_at
+	          FROM email_lists l WHERE l.organization_id = $1 ORDER BY l.created_at DESC`
 
 	rows, err := s.db.QueryContext(ctx, query, orgID)
 	if err != nil {
@@ -67,7 +71,7 @@ func (s *EmailMarketingService) GetLists(ctx context.Context, orgID string) ([]*
 	lists := make([]*domain.EmailList, 0)
 	for rows.Next() {
 		list := &domain.EmailList{}
-		err := rows.Scan(&list.ID, &list.OrganizationID, &list.Name, &list.Description, &list.Status, &list.SubscriberCount, &list.CreatedAt, &list.UpdatedAt)
+		err := rows.Scan(&list.ID, &list.OrganizationID, &list.Name, &list.Description, &list.Status, &list.SubscriberCount, &list.MailableCount, &list.CreatedAt, &list.UpdatedAt)
 		if err != nil {
 			return nil, err
 		}
@@ -81,11 +85,16 @@ func (s *EmailMarketingService) GetLists(ctx context.Context, orgID string) ([]*
 var ErrInvalidEmailAddress = errors.New("this is not a valid e-mail address")
 
 // AddSubscriber adds a subscriber to an organization
-func (s *EmailMarketingService) AddSubscriber(ctx context.Context, orgID, email, firstName, lastName, source string, listIDs []string) (*domain.EmailSubscriber, error) {
+func (s *EmailMarketingService) AddSubscriber(ctx context.Context, orgID, email, firstName, lastName, source string, listIDs []string, consent *domain.EmailConsent) (*domain.EmailSubscriber, error) {
 	// One person is one address, whatever the letter case of the import.
 	email = strings.ToLower(strings.TrimSpace(email))
 	if parsed, err := mail.ParseAddress(email); err != nil || parsed.Address != email || len(email) > 255 {
 		return nil, ErrInvalidEmailAddress
+	}
+	if consent != nil {
+		if err := checkConsent(consent); err != nil {
+			return nil, err
+		}
 	}
 
 	subscriber := &domain.EmailSubscriber{
@@ -122,12 +131,17 @@ func (s *EmailMarketingService) AddSubscriber(ctx context.Context, orgID, email,
 	              first_name = COALESCE(NULLIF($4, ''), email_subscribers.first_name),
 	              last_name = COALESCE(NULLIF($5, ''), email_subscribers.last_name),
 	              updated_at = $9
-	          RETURNING id, COALESCE(first_name, ''), COALESCE(last_name, ''), COALESCE(source, ''), status, created_at`
+	          RETURNING id`
 
-	err = tx.QueryRowContext(ctx, query, subscriber.ID, subscriber.OrganizationID, subscriber.Email, subscriber.FirstName, subscriber.LastName, subscriber.Source, subscriber.Status, subscriber.CreatedAt, subscriber.UpdatedAt).Scan(
-		&subscriber.ID, &subscriber.FirstName, &subscriber.LastName, &subscriber.Source, &subscriber.Status, &subscriber.CreatedAt)
+	err = tx.QueryRowContext(ctx, query, subscriber.ID, subscriber.OrganizationID, subscriber.Email, subscriber.FirstName, subscriber.LastName, subscriber.Source, subscriber.Status, subscriber.CreatedAt, subscriber.UpdatedAt).Scan(&subscriber.ID)
 	if err != nil {
 		return nil, err
+	}
+	// Someone who left stays out, so consent for them in an import is ignored.
+	if consent != nil {
+		if _, err := grantConsent(ctx, tx, orgID, subscriber.ID, consent); err != nil {
+			return nil, err
+		}
 	}
 
 	// Add to lists
@@ -150,11 +164,82 @@ func (s *EmailMarketingService) AddSubscriber(ctx context.Context, orgID, email,
 		}
 	}
 
+	subscriber, err = scanSubscriber(tx.QueryRowContext(ctx, `SELECT `+subscriberColumns+` FROM email_subscribers WHERE id = $1 AND organization_id = $2`, subscriber.ID, orgID))
+	if err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 
 	return subscriber, nil
+}
+
+var (
+	// ErrInvalidConsent means the evidence is not complete.
+	ErrInvalidConsent = errors.New("consent needs a source, a wording version and the time it was given, which cannot be in the future")
+	// ErrConsentWithdrawn means the person unsubscribed. Nobody can undo that for them.
+	ErrConsentWithdrawn = errors.New("this person has unsubscribed, so consent cannot be recorded for them")
+)
+
+func checkConsent(consent *domain.EmailConsent) error {
+	consent.Source, consent.WordingVersion = strings.TrimSpace(consent.Source), strings.TrimSpace(consent.WordingVersion)
+	if consent.Source == "" || utf8.RuneCountInString(consent.Source) > 100 ||
+		consent.WordingVersion == "" || utf8.RuneCountInString(consent.WordingVersion) > 50 ||
+		consent.ObtainedAt.IsZero() || consent.ObtainedAt.After(time.Now().Add(5*time.Minute)) {
+		return ErrInvalidConsent
+	}
+	return nil
+}
+
+// grantConsent reports false for a person who unsubscribed.
+func grantConsent(ctx context.Context, tx *sql.Tx, orgID, subscriberID string, consent *domain.EmailConsent) (bool, error) {
+	done, err := tx.ExecContext(ctx, `
+		UPDATE email_subscribers es SET consent_state = 'granted', consent_source = $3, consent_wording_version = $4,
+			consent_at = $5, consent_recorded_by = NULLIF($6, '')::uuid, updated_at = NOW()
+		WHERE es.id = $1 AND es.organization_id = $2 AND es.consent_state <> 'withdrawn' AND NOT EXISTS (
+			SELECT 1 FROM email_suppressions x WHERE x.organization_id = es.organization_id AND x.email = LOWER(BTRIM(es.email)))
+	`, subscriberID, orgID, consent.Source, consent.WordingVersion, consent.ObtainedAt, consent.RecordedBy)
+	if err != nil {
+		return false, err
+	}
+	n, err := done.RowsAffected()
+	return n > 0, err
+}
+
+// RecordConsent stores the consent of a person who is on file already.
+func (s *EmailMarketingService) RecordConsent(ctx context.Context, orgID, subscriberID string, consent *domain.EmailConsent) (*domain.EmailSubscriber, error) {
+	if err := checkConsent(consent); err != nil {
+		return nil, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err := tenant.RequireOwned(ctx, tx, tenant.EmailSubscribers, orgID, subscriberID); err != nil {
+		return nil, err
+	}
+	if granted, err := grantConsent(ctx, tx, orgID, subscriberID, consent); err != nil {
+		return nil, err
+	} else if !granted {
+		return nil, ErrConsentWithdrawn
+	}
+	subscriber, err := scanSubscriber(tx.QueryRowContext(ctx, `SELECT `+subscriberColumns+` FROM email_subscribers WHERE id = $1 AND organization_id = $2`, subscriberID, orgID))
+	if err != nil {
+		return nil, err
+	}
+	return subscriber, tx.Commit()
+}
+
+const subscriberColumns = `id, organization_id, email, COALESCE(first_name, ''), COALESCE(last_name, ''), status, COALESCE(source, ''),
+	consent_state, COALESCE(consent_source, ''), COALESCE(consent_wording_version, ''), consent_at, consent_withdrawn_at, created_at`
+
+func scanSubscriber(row interface{ Scan(...any) error }) (*domain.EmailSubscriber, error) {
+	sub := &domain.EmailSubscriber{}
+	err := row.Scan(&sub.ID, &sub.OrganizationID, &sub.Email, &sub.FirstName, &sub.LastName, &sub.Status, &sub.Source,
+		&sub.ConsentState, &sub.ConsentSource, &sub.ConsentWordingVersion, &sub.ConsentAt, &sub.ConsentWithdrawnAt, &sub.CreatedAt)
+	return sub, err
 }
 
 // GetSubscribers retrieves subscribers for an organization
@@ -166,7 +251,7 @@ func (s *EmailMarketingService) GetSubscribers(ctx context.Context, orgID string
 		return nil, 0, err
 	}
 
-	query := `SELECT id, organization_id, email, COALESCE(first_name, ''), COALESCE(last_name, ''), status, COALESCE(source, ''), created_at 
+	query := `SELECT ` + subscriberColumns + `
 	          FROM email_subscribers WHERE organization_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3`
 
 	rows, err := s.db.QueryContext(ctx, query, orgID, limit, offset)
@@ -177,8 +262,7 @@ func (s *EmailMarketingService) GetSubscribers(ctx context.Context, orgID string
 
 	subscribers := make([]*domain.EmailSubscriber, 0)
 	for rows.Next() {
-		sub := &domain.EmailSubscriber{}
-		err := rows.Scan(&sub.ID, &sub.OrganizationID, &sub.Email, &sub.FirstName, &sub.LastName, &sub.Status, &sub.Source, &sub.CreatedAt)
+		sub, err := scanSubscriber(rows)
 		if err != nil {
 			return nil, 0, err
 		}

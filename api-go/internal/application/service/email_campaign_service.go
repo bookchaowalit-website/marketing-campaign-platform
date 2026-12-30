@@ -174,7 +174,7 @@ func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, orgID, cam
 		return fmt.Errorf("failed to get subscribers: %w", err)
 	}
 	if len(subscribers) == 0 {
-		return errors.New("nobody in the linked lists may get this mail")
+		return ErrNoRecipients
 	}
 
 	// Update campaign status to sending
@@ -253,9 +253,12 @@ func (s *EmailCampaignService) SendEmailCampaign(ctx context.Context, orgID, cam
 	return nil
 }
 
+// ErrNoRecipients means that everybody on the lists left or never agreed.
+var ErrNoRecipients = errors.New("nobody on the lists of this campaign may get it: a person needs recorded consent and must not have unsubscribed")
+
 // mayGetCampaignMail is the one rule for who may get a campaign mail. It reads
 // the subscriber as "es".
-const mayGetCampaignMail = `es.status = 'active' AND NOT EXISTS (
+const mayGetCampaignMail = `es.status = 'active' AND es.consent_state = 'granted' AND NOT EXISTS (
 	SELECT 1 FROM email_suppressions x
 	WHERE x.organization_id = es.organization_id AND x.email = LOWER(BTRIM(es.email)))`
 

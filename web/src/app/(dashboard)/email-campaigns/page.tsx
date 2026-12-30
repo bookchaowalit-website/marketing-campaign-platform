@@ -18,6 +18,8 @@ import { campaignApi, emailCampaignApi } from '@/lib/api-client'
 import { marketingApi } from '@/lib/marketing-features-api'
 import { useToast } from '@/hooks/useToast'
 import { TabPanel } from '@/components/TabPanel'
+import { SubscribersPanel } from '@/components/marketing/SubscribersPanel'
+import { serverMessage } from '@/lib/campaign-rules'
 import { EmptyState } from '@/components/EmptyState'
 import { formatNumber } from '@/lib/utils'
 
@@ -92,7 +94,7 @@ export default function EmailCampaignsPage() {
       queryClient.invalidateQueries({ queryKey: ['email-campaigns'] })
       toast.success('Campaign sent successfully')
     },
-    onError: () => toast.error('Failed to send campaign'),
+    onError: (error) => toast.error(serverMessage(error, 'Failed to send campaign')),
   })
 
   const createABTestMutation = useMutation({
@@ -196,9 +198,10 @@ export default function EmailCampaignsPage() {
 
       {/* Tabs */}
       <Box sx={{ borderBottom: 1, borderColor: 'divider' }}>
-        <Tabs value={tabValue} onChange={(e, v) => setTabValue(v)}>
+        <Tabs value={tabValue} onChange={(e, v) => setTabValue(v)} variant="scrollable" allowScrollButtonsMobile>
           <Tab label="Campaigns" />
           <Tab label="A/B Tests" />
+          <Tab label="Subscribers" />
         </Tabs>
       </Box>
 
@@ -340,6 +343,11 @@ export default function EmailCampaignsPage() {
         </Card>
       </TabPanel>
 
+      {/* Subscribers Tab */}
+      <TabPanel value={tabValue} index={2}>
+        <SubscribersPanel lists={lists} />
+      </TabPanel>
+
       {/* New Campaign Dialog */}
       <Dialog open={openCampaignDialog} onClose={() => setOpenCampaignDialog(false)} maxWidth="md" fullWidth>
         <DialogTitle>New Email Campaign</DialogTitle>
@@ -377,7 +385,7 @@ export default function EmailCampaignsPage() {
               >
                 {lists.map((list: any) => (
                   <MenuItem key={list.id} value={list.id}>
-                    {list.name} ({list.subscriber_count} subscribers)
+                    {list.name} ({list.mailable_count} of {list.subscriber_count} may get mail)
                   </MenuItem>
                 ))}
               </Select>
