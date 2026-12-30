@@ -19,6 +19,7 @@ import LockIcon from '@mui/icons-material/Lock'
 import Visibility from '@mui/icons-material/Visibility'
 import VisibilityOff from '@mui/icons-material/VisibilityOff'
 import { authApi } from '@/lib/api-client'
+import { serverMessage } from '@/lib/campaign-rules'
 
 export default function ResetPasswordPage() {
   return (
@@ -64,8 +65,8 @@ function ResetPasswordForm() {
     try {
       await authApi.resetPassword(token, newPassword)
       setSuccess(true)
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to reset password. Please try again.')
+    } catch (err) {
+      setError(serverMessage(err, 'Failed to reset password. Please try again.'))
     } finally {
       setIsLoading(false)
     }

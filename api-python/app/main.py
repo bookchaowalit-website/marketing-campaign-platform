@@ -1,7 +1,9 @@
-from fastapi import FastAPI, Depends
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import Depends, FastAPI, HTTPException
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from app.core.config import settings
 from app.core.auth import get_current_organization_id
+from app.core.database import get_db
 from app.api import competitors, seo, analytics, grpc_client
 
 
@@ -14,14 +16,7 @@ def create_app() -> FastAPI:
         description="Python FastAPI backend for Marketing SaaS - ML/AI powered analytics and research",
     )
 
-    # CORS middleware
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    # The browser reaches this API only through the web server: no CORS header for other sites.
 
     # Include routers with auth protection
     app.include_router(
@@ -51,7 +46,11 @@ def create_app() -> FastAPI:
 
     # Health check (no auth required)
     @app.get("/health")
-    async def health_check():
+    def health_check(db=Depends(get_db)):
+        try:
+            db.execute(text("SELECT 1"))
+        except SQLAlchemyError:
+            raise HTTPException(status_code=503, detail="The database does not answer")
         return {"status": "ok", "service": "python-api"}
 
     @app.get("/")

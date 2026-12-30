@@ -344,6 +344,11 @@ export default function SMSPage() {
                             <TableCell><Typography fontWeight="medium">{campaign.name}</Typography></TableCell>
                             <TableCell>
                               <CampaignStatus campaign={campaign} />
+                              {campaign.unknown_count > 0 && (
+                                <Typography variant="caption" component="p" color="text.secondary">
+                                  {campaign.unknown_count} with unknown result, not sent again
+                                </Typography>
+                              )}
                             </TableCell>
                             <TableCell>
                               <CampaignActions

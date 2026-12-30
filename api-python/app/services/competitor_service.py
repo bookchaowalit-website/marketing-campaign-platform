@@ -51,9 +51,10 @@ class CompetitorService:
         if not db_competitor:
             return None
         
-        update_data = competitor.model_dump(exclude_unset=True, exclude_none=True)
-        for field, value in update_data.items():
-            setattr(db_competitor, field, value)
+        for field, value in competitor.model_dump(exclude_unset=True).items():
+            # An emptied figure is unknown again; a competitor always has a name, a domain and a type.
+            if value is not None or field not in ("competitor_name", "domain", "type"):
+                setattr(db_competitor, field, value)
         
         self.db.commit()
         self.db.refresh(db_competitor)

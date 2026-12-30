@@ -148,6 +148,15 @@ test('a mail campaign goes out only after an approval, and an edit takes the app
   await refusesToSend()
 })
 
+test('an incomplete link to confirm an address says so, and sign-in leads to a new password', async ({ page }) => {
+  await page.goto('/verify-email')
+  await expect(page.getByText('This link is not complete')).toBeVisible()
+  await capture(page, 'verify-email-incomplete')
+  await page.goto('/login')
+  await page.getByRole('link', { name: 'Forgot your password?' }).click()
+  await expect(page).toHaveURL(/\/forgot-password$/)
+})
+
 test('a made-up unsubscribe link says so and changes nothing', async ({ page, allowError }) => {
   allowError(/status of 40[04] .*unsubscribe/)
   await page.goto('/unsubscribe?token=not-a-link')

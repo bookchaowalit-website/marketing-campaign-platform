@@ -58,6 +58,7 @@ type SMSCampaign struct {
 	OptOutCount    int        `json:"opt_out_count"`
 	Cost           float64    `json:"cost"`
 	PlannedBudget  float64    `json:"planned_budget"`
+	UnknownCount   int        `json:"unknown_count"` // tried, and it is not known whether they went out
 	CampaignApproval
 	CreatedAt      time.Time  `json:"created_at"`
 	UpdatedAt      time.Time  `json:"updated_at"`

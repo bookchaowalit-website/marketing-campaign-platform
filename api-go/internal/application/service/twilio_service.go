@@ -97,7 +97,11 @@ func (c *TwilioClient) SendMessage(to, message string) (messageSID string, cost 
 	// Read response
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", 0, fmt.Errorf("failed to read response: %w", err)
+		err = fmt.Errorf("failed to read response with status %d: %w", resp.StatusCode, err)
+		if refusal(resp.StatusCode) {
+			return "", 0, notSent(err)
+		}
+		return "", 0, err
 	}
 
 	// Check for error status

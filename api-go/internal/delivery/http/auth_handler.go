@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/bookmarketing/marketing-saas/api-go/internal/application/service"
 	"github.com/gin-gonic/gin"
@@ -11,15 +12,25 @@ import (
 
 type AuthHandler struct {
 	authService *service.AuthService
+	perAccount  *RateLimiter
 }
 
 func NewAuthHandler(authService *service.AuthService) *AuthHandler {
-	return &AuthHandler{authService: authService}
+	return &AuthHandler{authService: authService, perAccount: NewRateLimiter(10, 5*time.Minute)}
+}
+
+// tooOften limits the tries for one account, from whatever address they come.
+func (h *AuthHandler) tooOften(c *gin.Context, what, email string) bool {
+	if h.perAccount.Allow(what + ":" + strings.ToLower(strings.TrimSpace(email))) {
+		return false
+	}
+	c.JSON(http.StatusTooManyRequests, gin.H{"error": "Too many tries for this account. Wait five minutes."})
+	return true
 }
 
 type RegisterRequest struct {
 	Email    string `json:"email" binding:"required,email"`
-	Password string `json:"password" binding:"required,min=8"`
+	Password string `json:"password" binding:"required,min=8,max=72"`
 	FullName string `json:"full_name"`
 }
 
@@ -43,7 +54,7 @@ type ForgotPasswordRequest struct {
 
 type ResetPasswordRequest struct {
 	Token       string `json:"token" binding:"required"`
-	NewPassword string `json:"new_password" binding:"required,min=8"`
+	NewPassword string `json:"new_password" binding:"required,min=8,max=72"`
 }
 
 type ChangePasswordRequest struct {
@@ -90,6 +101,10 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	var req LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	if h.tooOften(c, "sign-in", req.Email) {
 		return
 	}
 
@@ -205,6 +220,10 @@ func (h *AuthHandler) ForgotPassword(c *gin.Context) {
 	var req ForgotPasswordRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	if h.tooOften(c, "forgot", req.Email) {
 		return
 	}
 

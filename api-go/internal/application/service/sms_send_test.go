@@ -40,6 +40,15 @@ func TestAMessageThatMayHaveLeftIsNotSentAgain(t *testing.T) {
 	if got := m.state("sms_campaigns", campaign); got != "sent" {
 		t.Errorf("the campaign is %s, so it could be sent again", got)
 	}
+	if got := m.text(`SELECT sent_count || ' ' || failed_count FROM sms_campaigns`); got != "0 0" {
+		t.Errorf("sent and failed: %s", got)
+	}
+	if c, err := repository.NewSMSCampaignRepository(m.db).GetByID(m.org, campaign); err != nil || c.UnknownCount != 1 {
+		t.Errorf("unknown: %+v, %v", c, err)
+	}
+	if got := m.text(`SELECT COALESCE(string_agg(DISTINCT title, ','), '') FROM notifications WHERE type = 'sent'`); got != "SMS campaign ended, but it is not known whether any message went out" {
+		t.Errorf("the notice says %q", got)
+	}
 }
 
 func TestARefusedMessageIsStoredAsFailed(t *testing.T) {
