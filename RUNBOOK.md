@@ -58,8 +58,9 @@ npm run dev:go                 # another terminal
 ```
 
 The three steps are one command on purpose: the migrations run only when this new container started and answers,
-so another Postgres on port 5432 is never changed. If the container name is taken, `docker start marketing-saas-db-empty`
-brings the old one back. If the database is not ready after 30 seconds, look at `docker logs marketing-saas-db-empty`;
+so another Postgres on port 5432 is never changed. If the container name is taken (also after a failed first try), run
+`docker start marketing-saas-db-empty`, wait until it answers and then run `make -C api-go migrate-up`. Use a local Docker,
+not a remote context: the migrations go to port 5432 of this machine. If the database is not ready after 30 seconds, look at `docker logs marketing-saas-db-empty`;
 port 5432 may be in use by the other database (`npm run docker:down` stops it).
 
 Known gaps, so nobody loses time on them:
@@ -121,8 +122,9 @@ Known gaps, so nobody loses time on them:
    keep the data and starts on a fresh, re-initialised database.
 3. Re-run the health checks above for web, api-go and the database in use.
    Each must return the expected result. They do not read any table, so also log in
-   once on the web app with a test account and create one record in each feature whose
-   tables the undone migrations changed: a column the old version does not know fails only on a write.
+   once on the web app with a test account and, for each table changed since the previous tag
+   (undone or kept), write one record through the web app or the API that owns it, with that API
+   running: a column that the old version does not know fails only on a write.
 
 ## Owner
 
