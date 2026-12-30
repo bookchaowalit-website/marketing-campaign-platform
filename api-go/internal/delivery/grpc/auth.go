@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/bookmarketing/marketing-saas/api-go/internal/application/service"
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -39,7 +40,10 @@ func (s *GRPCServer) authenticate(ctx context.Context) (context.Context, error) 
 		return nil, status.Error(codes.Unauthenticated, "invalid or expired token")
 	}
 
-	organization, err := s.authService.ResolveOrganization(ctx, claims.UserID)
+	organization, err := s.authService.ResolveOrganization(ctx, claims)
+	if errors.Is(err, service.ErrTokenRevoked) {
+		return nil, status.Error(codes.Unauthenticated, "token has been revoked")
+	}
 	if errors.Is(err, domain.ErrNoOrganization) {
 		return nil, status.Error(codes.PermissionDenied, "no active organization")
 	}

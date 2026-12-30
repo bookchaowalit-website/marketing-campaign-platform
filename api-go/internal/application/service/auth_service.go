@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -61,6 +62,8 @@ type Claims struct {
 	UserID string `json:"user_id"`
 	Email  string `json:"email"`
 	Role   string `json:"role"`
+	// Version is the user's TokenVersion when the token was made.
+	Version int `json:"ver,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -170,10 +173,21 @@ func (s *AuthService) ValidateToken(tokenString string) (*Claims, error) {
 }
 
 // ResolveOrganization returns the organization that a signed-in user's requests
-// are limited to. It is looked up on every request, so removing a membership
-// takes effect at once and not when the token expires.
-func (s *AuthService) ResolveOrganization(ctx context.Context, userID string) (string, error) {
-	return s.userRepo.GetOrganizationID(ctx, userID)
+// are limited to. It is looked up on every request, so removing a membership,
+// switching an account off or changing a password takes effect at once and not
+// when the token expires. The last two answer ErrTokenRevoked.
+func (s *AuthService) ResolveOrganization(ctx context.Context, claims *Claims) (string, error) {
+	user, err := s.userRepo.GetByID(claims.UserID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrTokenRevoked
+	}
+	if err != nil {
+		return "", err
+	}
+	if !user.IsActive || user.TokenVersion != claims.Version {
+		return "", ErrTokenRevoked
+	}
+	return s.userRepo.GetOrganizationID(ctx, claims.UserID)
 }
 
 // GetUserByID retrieves a user by ID
@@ -189,7 +203,8 @@ func (s *AuthService) generateToken(user *domain.User) (string, error) {
 	claims := &Claims{
 		UserID: user.ID,
 		Email:  user.Email,
-		Role:   user.Role,
+		Role:    user.Role,
+		Version: user.TokenVersion,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(24 * time.Hour)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
@@ -249,6 +264,14 @@ func (s *AuthService) RefreshToken(ctx context.Context, refreshToken string) (*R
 	user, err := s.userRepo.GetByID(storedToken.UserID)
 	if err != nil {
 		return nil, ErrUserNotFound
+	}
+
+	// An account that was switched off gets nothing new.
+	if !user.IsActive {
+		if err := s.refreshRepo.RevokeAll(user.ID); err != nil {
+			return nil, err
+		}
+		return nil, ErrTokenRevoked
 	}
 
 	// Revoke old refresh token
@@ -388,15 +411,10 @@ func (s *AuthService) ChangePassword(ctx context.Context, userID, current, next 
 
 // UpdateProfile changes what users may change about themselves: their name.
 func (s *AuthService) UpdateProfile(ctx context.Context, userID, fullName string) (*domain.User, error) {
-	user, err := s.userRepo.GetByID(userID)
-	if err != nil {
-		return nil, ErrUserNotFound
-	}
-	user.FullName = fullName
-	if err := s.userRepo.Update(user); err != nil {
+	if err := s.userRepo.UpdateName(userID, fullName); err != nil {
 		return nil, err
 	}
-	return user, nil
+	return s.GetUserByID(ctx, userID)
 }
 
 // SendVerificationEmail generates and sends email verification token
