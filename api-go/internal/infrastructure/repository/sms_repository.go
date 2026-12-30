@@ -368,12 +368,13 @@ func (r *smsCampaignRepository) ListByOrg(orgID, status string, limit, offset in
 // smsCampaignColumns reads the row "c" in the order of smsCampaignFields.
 const smsCampaignColumns = `c.id, c.org_id, c.list_id, c.name, c.message_template, c.status, c.scheduled_at, c.sent_at,
 	c.sent_count, c.delivered_count, c.failed_count, c.opt_out_count, c.cost, c.planned_budget, c.created_at, c.updated_at,
+	(SELECT COUNT(*) FROM sms_logs l WHERE l.campaign_id = c.id AND l.status = 'pending' AND c.status <> 'sending'),
 	c.submitted_by, c.submitted_at, c.approved_by, COALESCE((SELECT u.full_name FROM users u WHERE u.id = c.approved_by), ''),
 	c.approved_at, c.rejected_by, c.rejected_at, COALESCE(c.rejection_reason, '')`
 
 func smsCampaignFields(c *domain.SMSCampaign) []any {
 	return []any{&c.ID, &c.OrganizationID, &c.ListID, &c.Name, &c.MessageTemplate, &c.Status, &c.ScheduledAt, &c.SentAt,
-		&c.SentCount, &c.DeliveredCount, &c.FailedCount, &c.OptOutCount, &c.Cost, &c.PlannedBudget, &c.CreatedAt, &c.UpdatedAt,
+		&c.SentCount, &c.DeliveredCount, &c.FailedCount, &c.OptOutCount, &c.Cost, &c.PlannedBudget, &c.CreatedAt, &c.UpdatedAt, &c.UnknownCount,
 		&c.SubmittedBy, &c.SubmittedAt, &c.ApprovedBy, &c.ApprovedByName, &c.ApprovedAt, &c.RejectedBy, &c.RejectedAt, &c.RejectionReason}
 }
 

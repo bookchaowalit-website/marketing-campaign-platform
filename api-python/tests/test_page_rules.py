@@ -1,9 +1,10 @@
 """Domains of competitors, tokens after a new password, and SEO providers that do not work yet."""
 import uuid
 
+import pytest
 from sqlalchemy import text
 
-from app.services.seo_data_sources import GoogleSearchConsoleDataSource, SEODataService, get_seo_service
+from app.services.seo_data_sources import GoogleSearchConsoleDataSource, OtherSiteError, SEODataService, get_seo_service
 
 COMPETITORS = "/api/v1/competitors"
 
@@ -80,3 +81,24 @@ def test_search_console_reads_only_the_set_site_and_only_for_admins(app, client,
     user = {"user_id": "x", "role": "user"}
     from app.api.seo import connected
     assert connected(service, user) == [] and connected(service, {**user, "role": "admin"}) == ["google_search_console"]
+
+
+def test_an_emptied_figure_is_unknown_again(client, tenant):
+    caller = tenant("emptied")
+    path = f"{COMPETITORS}/{caller.competitor}"
+    assert client.put(path, headers=caller.headers, json={"keywords": 250}).json()["keywords"] == 250
+    answer = client.put(path, headers=caller.headers, json={"keywords": None, "domain": None}).json()
+    assert answer["keywords"] is None and answer["domain"]
+
+
+def test_a_property_of_an_address_is_that_address_alone():
+    address = GoogleSearchConsoleDataSource("none.json", "https://www.own.example/")
+    assert address._property("www.own.example") == "https://www.own.example/"
+    with pytest.raises(OtherSiteError):
+        address._property("own.example")
+
+
+def test_no_other_site_may_read_the_api(client):
+    answer = client.get("/health", headers={"Origin": "https://other.example"})
+    assert answer.status_code == 200
+    assert "access-control-allow-origin" not in answer.headers

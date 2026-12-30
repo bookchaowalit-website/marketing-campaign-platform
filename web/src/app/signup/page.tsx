@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { useAuth } from '@/hooks/useAuth'
+import { serverMessage } from '@/lib/campaign-rules'
 import { Box, Card, CardContent, TextField, Button, Typography, Alert, Link } from '@mui/material'
 import NextLink from 'next/link'
 
@@ -21,7 +22,7 @@ export default function SignupPage() {
     try {
       await register(email, password, fullName)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Registration failed')
+      setError(serverMessage(err, 'Registration failed'))
     } finally {
       setIsLoading(false)
     }
@@ -76,7 +77,8 @@ export default function SignupPage() {
               onChange={(e) => setPassword(e.target.value)}
               margin="normal"
               required
-              helperText="Minimum 6 characters"
+              helperText="8 to 72 characters"
+              inputProps={{ minLength: 8, maxLength: 72 }}
               autoComplete="new-password"
             />
             <Button

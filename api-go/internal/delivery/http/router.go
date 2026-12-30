@@ -19,6 +19,9 @@ type Router struct {
 	authService *service.AuthService
 }
 
+// ownNetworks are the machines a proxy of ours can stand on: this one and private networks.
+var ownNetworks = []string{"127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"}
+
 // NewRouter creates a new router with all handlers
 func NewRouter(db *sql.DB) *Router {
 	// Initialize repositories
@@ -244,25 +247,23 @@ func NewRouter(db *sql.DB) *Router {
 	engine := gin.New()
 	engine.Use(gin.LoggerWithFormatter(logLine), gin.Recovery())
 
-	// Set up CORS
-	engine.Use(func(c *gin.Context) {
-		origin := c.GetHeader("Origin")
-		if origin == "" {
-			origin = "*"
-		}
-		c.Writer.Header().Set("Access-Control-Allow-Origin", origin)
-		c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-		c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
-		if c.Request.Method == "OPTIONS" {
-			c.AbortWithStatus(204)
-			return
-		}
-		c.Next()
-	})
+	// The browser reaches this API only through the web server, on its own address:
+	// no other site is allowed to call it, so no CORS header is sent.
+
+	// The address of the caller is the last one that a proxy of ours wrote down.
+	// What a caller writes into X-Forwarded-For itself stands before it.
+	if err := engine.SetTrustedProxies(ownNetworks); err != nil {
+		panic(err)
+	}
 
 	// Health check
 	engine.GET("/health", func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+		defer cancel()
+		if err := db.PingContext(ctx); err != nil {
+			c.JSON(503, gin.H{"status": "the database does not answer"})
+			return
+		}
 		c.JSON(200, gin.H{"status": "ok"})
 	})
 
@@ -275,6 +276,7 @@ func NewRouter(db *sql.DB) *Router {
 			ticker := time.NewTicker(5 * time.Minute)
 			for range ticker.C {
 				authLimiter.Cleanup()
+				authHandler.perAccount.Cleanup()
 			}
 		}()
 

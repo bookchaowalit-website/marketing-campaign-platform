@@ -82,8 +82,12 @@ class GoogleSearchConsoleDataSource(SEODataSource):
     def _property(self, domain: str) -> str:
         """The one property of GSC_SITE_URL. The key may read more sites, and those are nobody's business here."""
         site = (self.site_url or "").strip()
-        own = site.removeprefix("sc-domain:") if site.startswith("sc-domain:") else urlsplit(site).hostname or ""
-        if not own or domain.lower().removeprefix("www.") != own.lower().removeprefix("www."):
+        asked = domain.lower()
+        if site.startswith("sc-domain:"):  # a domain property covers www too, one of an address does not
+            own, asked = site.removeprefix("sc-domain:").lower(), asked.removeprefix("www.")
+        else:
+            own = urlsplit(site).hostname or ""
+        if not own or asked != own:
             raise OtherSiteError(domain)
         return site
 
