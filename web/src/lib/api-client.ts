@@ -1,5 +1,6 @@
 // Shared API client using Next.js API proxy (avoids CORS)
 import axios, { AxiosInstance } from 'axios';
+import type { Notification } from './notifications';
 import type {
   AuthResponse,
   RefreshTokenResponse,
@@ -498,6 +499,14 @@ export const approvalApi = {
   getRequest: async (id: string) => { const r = await apiGo.get(`/v1/approval/requests/${id}`); return r.data; },
   createRequest: async (data: any) => { const r = await apiGo.post('/v1/approval/requests', data); return r.data; },
   respond: async (id: string, data: { action: string; comments: string }) => { const r = await apiGo.post(`/v1/approval/requests/${id}/respond`, data); return r.data; },
+};
+
+// Notifications of the signed-in person
+export const notificationApi = {
+  list: async (): Promise<Notification[]> => { const r = await apiGo.get('/v1/notifications'); return r.data.notifications; },
+  unreadCount: async (): Promise<number> => { const r = await apiGo.get('/v1/notifications/unread-count'); return r.data.unread_count; },
+  markRead: async (id: string) => { await apiGo.post(`/v1/notifications/${id}/read`); },
+  markAllRead: async () => { await apiGo.post('/v1/notifications/read-all'); },
 };
 
 // The steps between a campaign and its approval

@@ -3,6 +3,7 @@
 import { useState, useRef, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import {
+  Alert,
   IconButton,
   Badge,
   Popover,
@@ -17,31 +18,17 @@ import {
   Button,
   Divider,
   Chip,
+  Skeleton,
 } from '@mui/material'
 import NotificationsNoneIcon from '@mui/icons-material/NotificationsNone'
 import InfoIcon from '@mui/icons-material/Info'
 import CheckCircleIcon from '@mui/icons-material/CheckCircle'
 import WarningIcon from '@mui/icons-material/Warning'
 import ErrorIcon from '@mui/icons-material/Error'
-import { useNotifications, type Notification } from '@/components/NotificationContext'
+import { useNotifications } from '@/hooks/useNotifications'
+import { notificationSeverity, relativeTime, type Notification } from '@/lib/notifications'
 
-function formatRelativeTime(dateString: string): string {
-  const now = new Date()
-  const date = new Date(dateString)
-  const diffMs = now.getTime() - date.getTime()
-  const diffSec = Math.floor(diffMs / 1000)
-  const diffMin = Math.floor(diffSec / 60)
-  const diffHour = Math.floor(diffMin / 60)
-  const diffDay = Math.floor(diffHour / 24)
-
-  if (diffSec < 60) return 'just now'
-  if (diffMin < 60) return `${diffMin} minute${diffMin > 1 ? 's' : ''} ago`
-  if (diffHour < 24) return `${diffHour} hour${diffHour > 1 ? 's' : ''} ago`
-  if (diffDay < 7) return `${diffDay} day${diffDay > 1 ? 's' : ''} ago`
-  return date.toLocaleDateString()
-}
-
-const typeConfig: Record<Notification['type'], { color: string; bg: string; icon: React.ReactNode }> = {
+const typeConfig: Record<ReturnType<typeof notificationSeverity>, { color: string; bg: string; icon: React.ReactNode }> = {
   info: {
     color: '#1976d2',
     bg: '#e3f2fd',
@@ -74,21 +61,19 @@ function NotificationItem({
   onClose: () => void
 }) {
   const router = useRouter()
-  const config = typeConfig[notification.type]
+  const config = typeConfig[notificationSeverity(notification.type)]
 
   const handleClick = () => {
-    onMarkRead(notification.id)
-    if (notification.actionUrl) {
-      router.push(notification.actionUrl)
-      onClose()
-    }
+    if (!notification.read_at) onMarkRead(notification.id)
+    router.push(notification.link)
+    onClose()
   }
 
   return (
     <ListItem
       disablePadding
       sx={{
-        bgcolor: notification.read ? 'transparent' : 'action.hover',
+        bgcolor: notification.read_at ? 'transparent' : 'action.hover',
         borderBottom: '1px solid',
         borderColor: 'divider',
       }}
@@ -109,10 +94,10 @@ function NotificationItem({
         <ListItemText
           primary={
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-              <Typography variant="subtitle2" sx={{ fontWeight: notification.read ? 400 : 600 }}>
+              <Typography variant="subtitle2" sx={{ fontWeight: notification.read_at ? 400 : 600 }}>
                 {notification.title}
               </Typography>
-              {!notification.read && (
+              {!notification.read_at && (
                 <Chip
                   label="New"
                   size="small"
@@ -139,42 +124,28 @@ function NotificationItem({
                   WebkitLineClamp: 2,
                   WebkitBoxOrient: 'vertical',
                   my: 0.5,
+                  wordBreak: 'break-word',
                 }}
               >
                 {notification.message}
               </Typography>
               <Typography variant="caption" color="text.disabled" sx={{ display: 'block' }}>
-                {formatRelativeTime(notification.createdAt)}
+                {relativeTime(notification.created_at)}
               </Typography>
             </>
           }
         />
       </ListItemButton>
-      {notification.actionUrl && notification.actionLabel && (
-        <Box sx={{ p: 1, pt: 0 }}>
-          <Button
-            size="small"
-            onClick={(e) => {
-              e.stopPropagation()
-              onMarkRead(notification.id)
-              router.push(notification.actionUrl!)
-              onClose()
-            }}
-          >
-            {notification.actionLabel}
-          </Button>
-        </Box>
-      )}
     </ListItem>
   )
 }
 
 export default function NotificationBell() {
-  const { notifications, unreadCount, markRead, markAllRead } = useNotifications()
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null)
   const anchorRef = useRef<HTMLButtonElement>(null)
 
   const open = Boolean(anchorEl)
+  const { unreadCount, list, markRead } = useNotifications(open)
 
   const handleOpen = useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
     setAnchorEl(event.currentTarget)
@@ -234,7 +205,7 @@ export default function NotificationBell() {
             Notifications
           </Typography>
           {unreadCount > 0 && (
-            <Button size="small" onClick={markAllRead} sx={{ textTransform: 'none' }}>
+            <Button size="small" onClick={() => markRead.mutate(undefined)} disabled={markRead.isPending} sx={{ textTransform: 'none' }}>
               Mark all as read
             </Button>
           )}
@@ -249,30 +220,30 @@ export default function NotificationBell() {
             p: 0,
           }}
         >
-          {notifications.length === 0 ? (
+          {list.isError ? (
+            <Alert severity="error" sx={{ m: 2 }} action={<Button color="inherit" size="small" onClick={() => list.refetch()}>Try again</Button>}>
+              Notifications could not be loaded.
+            </Alert>
+          ) : !list.data ? (
+            <Box sx={{ p: 2 }} aria-label="Loading notifications">
+              {[0, 1, 2].map((line) => <Skeleton key={line} height={56} />)}
+            </Box>
+          ) : list.data.length === 0 ? (
             <Box sx={{ py: 4, textAlign: 'center' }}>
               <NotificationsNoneIcon sx={{ fontSize: 48, color: 'text.disabled', mb: 1 }} />
               <Typography color="text.secondary">No notifications yet</Typography>
             </Box>
           ) : (
-            notifications.map((notification) => (
+            list.data.map((notification) => (
               <NotificationItem
                 key={notification.id}
                 notification={notification}
-                onMarkRead={markRead}
+                onMarkRead={(id) => markRead.mutate(id)}
                 onClose={handleClose}
               />
             ))
           )}
         </List>
-
-        {/* Footer */}
-        <Divider />
-        <Box sx={{ p: 1.5, textAlign: 'center' }}>
-          <Button size="small" onClick={handleClose} sx={{ textTransform: 'none' }}>
-            View all
-          </Button>
-        </Box>
       </Popover>
     </>
   )

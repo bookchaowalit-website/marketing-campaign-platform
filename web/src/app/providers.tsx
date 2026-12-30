@@ -6,7 +6,6 @@ import { ThemeProvider } from '@/hooks/useTheme'
 import { AuthProvider } from '@/hooks/useAuth'
 import { ToastProvider } from '@/hooks/useToast'
 import { SearchProvider } from '@/components/SearchContext'
-import { NotificationProvider } from '@/components/NotificationContext'
 
 export function Providers({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(() => new QueryClient({
@@ -24,9 +23,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         <AuthProvider>
           <ToastProvider>
             <SearchProvider>
-              <NotificationProvider>
-                {children}
-              </NotificationProvider>
+              {children}
             </SearchProvider>
           </ToastProvider>
         </AuthProvider>
