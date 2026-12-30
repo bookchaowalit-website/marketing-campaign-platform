@@ -1,7 +1,7 @@
 import re
 from urllib.parse import urlsplit
 
-from pydantic import AfterValidator, BaseModel, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from typing import Annotated, Optional
 from datetime import datetime
 from enum import Enum
@@ -70,5 +70,4 @@ class CompetitorResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)

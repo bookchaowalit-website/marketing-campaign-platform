@@ -80,7 +80,7 @@ Sources: `api-go/internal/delivery/http/router.go`, `api-go/internal/delivery/ht
 
 ข้อสังเกต
 
-- `require_admin` ใน `api-python/app/core/auth.py` ถูกประกาศแต่ไม่มี route ใดใช้
+- `api-python` ไม่มี admin gate: `require_admin` ใน `api-python/app/core/auth.py` ไม่มี route ใดใช้จึงถูกลบออกแล้ว (role อยู่ใน JWT แต่ฝั่ง Python ไม่ตรวจ)
 - หน้า web `/email-campaigns`, `/sms`, `/ppc`, `/integrations` เรียก endpoint admin-only: user ปกติได้ 403
 - `UC19` ถูก register เฉพาะเมื่อมี `FACEBOOK_APP_ID` และ `FACEBOOK_APP_SECRET` (`router.go`)
 

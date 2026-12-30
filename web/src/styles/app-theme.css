@@ -13,6 +13,6 @@
   --color-danger: #d32f2f;
   --color-success: #2e7d32;
 
-  /* Latin-first stack: Inter for Latin, Noto Sans Thai (next/font, self-hosted) for Thai. */
+  /* Latin-first stack: Inter for Latin, Noto Sans Thai (fonts.ts, self-hosted) for Thai. */
   --font-sans: var(--font-inter), var(--font-noto-sans-thai), system-ui, sans-serif;
 }

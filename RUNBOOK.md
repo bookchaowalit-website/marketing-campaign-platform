@@ -122,6 +122,10 @@ docker image ls marketing-campaign-web            # versions that are still here
 APP_VERSION=<12 characters of the commit> docker/prod.sh up
 ```
 
+**Never go back to a version before migration `017_tenant_isolation` (commit `1a95dc6`) when the database holds
+real data.** That code does not check which organization a record belongs to, and no health check shows it.
+`git merge-base --is-ancestor 1a95dc6 <commit> && echo allowed` tells whether a version may run.
+
 Migrations are not undone: the old program then runs on the newer tables. If it cannot, restore the
 backup from before the update into an empty database. What was entered since then is lost.
 

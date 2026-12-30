@@ -39,14 +39,14 @@ components:
 
 **Creative North Star: "The Clean Canvas"**
 
-A minimal, functional design system for a content management and marketing platform. This is the most restrained system in the ecosystem — it uses Inter for Latin and Noto Sans Thai for Thai (self-hosted through `next/font`), basic RGB custom properties, and relies heavily on MUI (Material UI) for component rendering. The design intent is "get out of the way" — the content being managed is the focus, not the interface managing it.
+A minimal, functional design system for a content management and marketing platform. This is the most restrained system in the ecosystem — it uses Inter for Latin and Noto Sans Thai for Thai (self-hosted through `web/src/app/fonts.ts`), basic RGB custom properties, and relies heavily on MUI (Material UI) for component rendering. The design intent is "get out of the way" — the content being managed is the focus, not the interface managing it.
 
 The palette is extremely basic: black text on a light gray-to-white gradient background. The only accent color is MUI's default focus blue (#1976d2), which appears on focus rings and skip-to-main accessibility links. There is no custom button system, no card library, no elevation scale — the system defers to MUI's defaults for interactive components.
 
 Dark mode is handled via `prefers-color-scheme` media query, swapping to white text on a dark gray gradient. No class-based dark mode toggle exists.
 
 **Key Characteristics:**
-- Inter (Latin) and Noto Sans Thai (Thai), self-hosted by `next/font`; no runtime font CDN.
+- Inter (Latin) and Noto Sans Thai (Thai), self-hosted by `web/src/app/fonts.ts`; no runtime font CDN.
 - MUI-dependent. Interactive components (drawers, buttons, inputs) render through MUI's default theme.
 - Minimal token set. Only 6 CSS custom properties for the entire system.
 - Accessibility-first. Skip-to-main link, focus-visible outlines (ADR-0007 design floor), responsive table wrappers.
@@ -71,7 +71,7 @@ The palette is basic black-on-white with a single blue accent for focus states a
 - **Scrollbar Hover** (#555555): Scrollbar thumb on hover.
 
 ### Named Rules
-**The Two-Face Rule.** Only Inter (Latin) and Noto Sans Thai (Thai) are loaded, both self-hosted through `next/font` with the variables on `<html>`. Latin comes first in the stack. Thai text sits in a `lang="th"` element, so the page's own `lang="en"` stays true.
+**The Two-Face Rule.** Only Inter (Latin) and Noto Sans Thai (Thai) are loaded, both self-hosted through `web/src/app/fonts.ts` with the variables on `<html>`. Latin comes first in the stack. Thai text sits in a `lang="th"` element, so the page's own `lang="en"` stays true.
 
 ## 3. Typography
 
@@ -121,7 +121,7 @@ This system has no custom elevation. It relies entirely on MUI's built-in shadow
 ## 6. Do's and Don'ts
 
 ### Do:
-- **Do** load fonts only through `next/font`. Inter and Noto Sans Thai are the only faces.
+- **Do** load fonts only through `web/src/app/fonts.ts`. Inter and Noto Sans Thai are the only faces.
 - **Do** defer to MUI for interactive components. Buttons, drawers, inputs — use MUI's defaults.
 - **Do** maintain the skip-to-main link for accessibility. It's the system's accessibility anchor.
 - **Do** keep vendored design-floor files unchanged (`web/src/styles/design-floor/`); put every value in `web/src/styles/app-theme.css`.
@@ -152,7 +152,7 @@ ADR-0007 design floor. `web/src/styles/design-floor/tokens.css` (`css-vars` 1.0.
 | `--color-border` | `#767676` | `#3a3a3a` | Field and divider edge |
 | `--color-danger` | `#d32f2f` | `#ff8a80` | Error |
 | `--color-success` | `#2e7d32` | `#6fdc9a` | Success |
-| `--font-sans` | Inter, then Noto Sans Thai | same | Latin first; `next/font` variables on `<html>` |
+| `--font-sans` | Inter, then Noto Sans Thai | same | Latin first; `web/src/app/fonts.ts` variables on `<html>` |
 | `--leading-thai` / `--leading-thai-heading` | 1.7 / 1.35 | same | Body and headings; MUI typography uses 1.6 / 1.35 |
 
 **Dark mode: yes.** `ThemeProvider` follows the OS `prefers-color-scheme` until the user picks a mode, then sets `data-theme` on `<html>` so the dark token set applies alongside the MUI dark palette.

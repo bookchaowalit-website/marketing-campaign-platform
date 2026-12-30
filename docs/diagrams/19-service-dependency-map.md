@@ -40,4 +40,4 @@ Sources: `web/next.config.ts`, `web/src/lib/sentry.ts`, `api-go/cmd/main.go`, `a
 
 ## Open questions
 
-- `api-python` ประกาศ `sendgrid` และ `boto3` ใน `requirements.in` แต่ไม่พบโค้ดส่ง email ฝั่ง Python ที่ถูก route ใช้ (`app/services/email_service.py` มีอยู่): ยังต้องใช้หรือไม่
+- `api-python` ประกาศ `sendgrid` และ `boto3` ใน `requirements.in` แต่ไม่พบโค้ดส่ง email ฝั่ง Python ที่ถูก route ใช้ (`app/services/email_service.py` ที่ไม่มีใครเรียกใช้ถูกลบออกแล้ว ไม่ได้แตะ dependency): ควรเอา `sendgrid` และ `boto3` ออกจาก `requirements.in` หรือไม่

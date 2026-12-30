@@ -22,12 +22,6 @@ def check_signing_key(key: str) -> None:
 check_signing_key(settings.JWT_SECRET)  # the API does not start without a real key
 
 
-class AuthError(Exception):
-    """Authentication error."""
-    def __init__(self, detail: str):
-        self.detail = detail
-
-
 def verify_token(token: str) -> Optional[dict]:
     """Verify JWT token and return payload."""
     try:
@@ -130,13 +124,3 @@ def get_current_organization_id(
             detail="No active organization",
         )
     return UUID(str(organization_id))
-
-
-def require_admin(current_user: dict = Depends(get_current_user)) -> dict:
-    """Require admin role."""
-    if current_user.get("role") != "admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin access required"
-        )
-    return current_user
