@@ -157,9 +157,19 @@ func (r *userRepository) MarkEmailVerified(id string) error {
 	return err
 }
 
-// ResetPassword sets a new password and ends every access token issued before it.
-func (r *userRepository) ResetPassword(id, passwordHash string) error {
-	query := `UPDATE users SET password_hash = $1, token_version = token_version + 1 WHERE id = $2`
-	_, err := r.db.Exec(query, passwordHash, id)
-	return err
+// ResetPassword sets a new password and, in the same step, ends every session
+// from before it: access tokens by their version, refresh tokens by revoking.
+func (r *userRepository) ResetPassword(userID, hashedPassword string) error {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE users SET password_hash = $1, token_version = token_version + 1 WHERE id = $2`, hashedPassword, userID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(revokeAllSessions, userID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

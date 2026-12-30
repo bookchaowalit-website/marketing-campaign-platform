@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -74,5 +75,59 @@ func TestAProfileChangeWritesOnlyTheName(t *testing.T) {
 	api.call(t, 200, "PUT", "/api/v1/auth/me", here.Token, map[string]any{"full_name": "After"}, &user)
 	if user.FullName != "After" {
 		t.Errorf("name %q", user.FullName)
+	}
+}
+
+// refresh asks for new tokens and tells the status.
+func (api *isolationAPI) refresh(t *testing.T, token string) int {
+	return api.request(t, http.MethodPost, "/api/v1/auth/refresh", "", map[string]any{"refresh_token": token}).Code
+}
+
+func TestARefreshTokenWorksOnce(t *testing.T) {
+	api := newIsolationAPI(t)
+	var here session
+	api.call(t, 201, "POST", "/api/v1/auth/register", "", map[string]any{"email": "once@example.test", "password": uuid.NewString(), "full_name": "Once"}, &here)
+	codes := make(chan int, 8)
+	for range cap(codes) {
+		go func() { codes <- api.refresh(t, here.RefreshToken) }()
+	}
+	won := 0
+	for range cap(codes) {
+		switch code := <-codes; code {
+		case http.StatusOK:
+			won++
+		case http.StatusUnauthorized:
+		default:
+			t.Errorf("status %d", code)
+		}
+	}
+	if won != 1 {
+		t.Errorf("%d uses of one token won", won)
+	}
+}
+
+func TestARefreshCannotOvertakeANewPassword(t *testing.T) {
+	api := newIsolationAPI(t)
+	var here session
+	api.call(t, 201, "POST", "/api/v1/auth/register", "", map[string]any{"email": "race@example.test", "password": uuid.NewString(), "full_name": "Race"}, &here)
+	// What a reset does, held open while the refresh arrives.
+	reset, err := api.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reset.Rollback()
+	for _, statement := range []string{`UPDATE users SET token_version = token_version + 1`, `UPDATE refresh_tokens SET revoked = TRUE`} {
+		if _, err := reset.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code := make(chan int, 1)
+	go func() { code <- api.refresh(t, here.RefreshToken) }()
+	time.Sleep(500 * time.Millisecond)
+	if err := reset.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-code; got != http.StatusUnauthorized {
+		t.Errorf("status %d after the password was reset", got)
 	}
 }

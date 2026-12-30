@@ -65,9 +65,48 @@ func (r *refreshTokenRepository) Revoke(tokenHash string) error {
 	return err
 }
 
-func (r *refreshTokenRepository) RevokeAll(userID string) error {
-	_, err := r.db.Exec(`UPDATE refresh_tokens SET revoked = true, revoked_at = NOW() WHERE user_id = $1 AND NOT revoked`, userID)
-	return err
+const revokeAllSessions = `UPDATE refresh_tokens SET revoked = true, revoked_at = NOW() WHERE user_id = $1 AND NOT revoked`
+
+// Rotate locks the user row first, as ResetPassword does, so a new password
+// cannot slip in between the check of the old token and the insert of the new one.
+func (r *refreshTokenRepository) Rotate(tokenHash string, next *domain.RefreshToken) (*domain.User, error) {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	user := &domain.User{ID: next.UserID}
+	err = tx.QueryRow(`SELECT email, role, is_active, token_version FROM users WHERE id = $1 FOR NO KEY UPDATE`, next.UserID).
+		Scan(&user.Email, &user.Role, &user.IsActive, &user.TokenVersion)
+	if err != nil {
+		return nil, err
+	}
+	var owner string
+	err = tx.QueryRow(`
+		UPDATE refresh_tokens SET revoked = true, revoked_at = NOW()
+		WHERE token_hash = $1 AND user_id = $2 AND NOT revoked AND expires_at > NOW()
+		RETURNING user_id`, tokenHash, next.UserID).Scan(&owner)
+	if err != nil {
+		return nil, err
+	}
+	// An account that was switched off gets nothing new, and loses the other sessions.
+	if !user.IsActive {
+		if _, err := tx.Exec(revokeAllSessions, next.UserID); err != nil {
+			return nil, err
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+		return nil, sql.ErrNoRows
+	}
+	next.CreatedAt = time.Now()
+	if _, err := tx.Exec(`
+		INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, created_at, revoked)
+		VALUES ($1, $2, $3, $4, $5, false)`, next.ID, next.UserID, next.TokenHash, next.ExpiresAt, next.CreatedAt); err != nil {
+		return nil, err
+	}
+	return user, tx.Commit()
 }
 
 func (r *refreshTokenRepository) IsBlacklisted(tokenHash string) (bool, error) {

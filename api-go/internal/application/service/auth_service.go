@@ -201,8 +201,8 @@ func (s *AuthService) GetUserByID(ctx context.Context, id string) (*domain.User,
 
 func (s *AuthService) generateToken(user *domain.User) (string, error) {
 	claims := &Claims{
-		UserID: user.ID,
-		Email:  user.Email,
+		UserID:  user.ID,
+		Email:   user.Email,
 		Role:    user.Role,
 		Version: user.TokenVersion,
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -224,23 +224,25 @@ func (s *AuthService) generateTokens(user *domain.User) (string, string, error) 
 		return "", "", err
 	}
 
-	// Generate refresh token
-	refreshToken := uuid.New().String()
-	tokenHash := sha256.Sum256([]byte(refreshToken))
-	tokenHashStr := hex.EncodeToString(tokenHash[:])
-
-	refresh := &domain.RefreshToken{
-		ID:        uuid.New().String(),
-		UserID:    user.ID,
-		TokenHash: tokenHashStr,
-		ExpiresAt: time.Now().Add(7 * 24 * time.Hour), // 7 days
-	}
+	refreshToken, refresh := newRefresh(user.ID)
 
 	if err := s.refreshRepo.Create(refresh); err != nil {
 		return "", "", err
 	}
 
 	return accessToken, refreshToken, nil
+}
+
+// newRefresh makes a refresh token and the record that is stored for it.
+func newRefresh(userID string) (string, *domain.RefreshToken) {
+	token := uuid.New().String()
+	hash := sha256.Sum256([]byte(token))
+	return token, &domain.RefreshToken{
+		ID:        uuid.New().String(),
+		UserID:    userID,
+		TokenHash: hex.EncodeToString(hash[:]),
+		ExpiresAt: time.Now().Add(7 * 24 * time.Hour), // 7 days
+	}
 }
 
 // RefreshToken generates a new access token using a valid refresh token
@@ -260,27 +262,17 @@ func (s *AuthService) RefreshToken(ctx context.Context, refreshToken string) (*R
 		return nil, ErrTokenRevoked
 	}
 
-	// Get user
-	user, err := s.userRepo.GetByID(storedToken.UserID)
-	if err != nil {
-		return nil, ErrUserNotFound
-	}
-
-	// An account that was switched off gets nothing new.
-	if !user.IsActive {
-		if err := s.refreshRepo.RevokeAll(user.ID); err != nil {
-			return nil, err
-		}
+	// Spend this token and store its successor in one step: of two uses at the same
+	// time one wins, and a new password set meanwhile is not overtaken.
+	newRefreshToken, next := newRefresh(storedToken.UserID)
+	user, err := s.refreshRepo.Rotate(tokenHashStr, next)
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTokenRevoked
 	}
-
-	// Revoke old refresh token
-	if err := s.refreshRepo.Revoke(tokenHashStr); err != nil {
+	if err != nil {
 		return nil, err
 	}
-
-	// Generate new tokens
-	accessToken, newRefreshToken, err := s.generateTokens(user)
+	accessToken, err := s.generateToken(user)
 	if err != nil {
 		return nil, err
 	}
@@ -379,7 +371,7 @@ func (s *AuthService) ResetPassword(ctx context.Context, token, newPassword stri
 	if err := s.passwordResetRepo.MarkAsUsed(token); err != nil {
 		return err
 	}
-	return s.refreshRepo.RevokeAll(resetToken.UserID)
+	return nil
 }
 
 // ChangePassword sets a new password for someone who knows the current one. It
@@ -401,9 +393,6 @@ func (s *AuthService) ChangePassword(ctx context.Context, userID, current, next 
 		return nil, err
 	}
 	if err := s.userRepo.ResetPassword(userID, string(hash)); err != nil {
-		return nil, err
-	}
-	if err := s.refreshRepo.RevokeAll(userID); err != nil {
 		return nil, err
 	}
 	return s.Login(ctx, user.Email, next)
