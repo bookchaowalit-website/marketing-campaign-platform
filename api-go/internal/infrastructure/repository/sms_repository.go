@@ -339,30 +339,16 @@ func (r *smsCampaignRepository) GetByID(orgID, id string) (*domain.SMSCampaign, 
 }
 
 func (r *smsCampaignRepository) ListByOrg(orgID, status string, limit, offset int) ([]*domain.SMSCampaign, int, error) {
-	countQuery := `SELECT COUNT(*) FROM sms_campaigns WHERE org_id = $1`
-	args := []interface{}{orgID}
-	argIdx := 2
-
-	if status != "" {
-		countQuery += ` AND status = $` + itoa(argIdx)
-		args = append(args, status)
-		argIdx++
-	}
-
 	var total int
-	if err := r.db.QueryRow(countQuery, args...).Scan(&total); err != nil {
+	if err := r.db.QueryRow(`SELECT COUNT(*) FROM sms_campaigns WHERE org_id = $1 AND ($2::text = '' OR status = $2::text)`, orgID, status).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 
-	query := `
-		SELECT ` + smsCampaignColumns + ` FROM sms_campaigns c WHERE c.org_id = $1`
-	if status != "" {
-		query += ` AND status = $2`
-	}
-	query += ` ORDER BY created_at DESC LIMIT $` + itoa(argIdx) + ` OFFSET $` + itoa(argIdx+1)
-	args = append(args, limit, offset)
-
-	rows, err := r.db.Query(query, args...)
+	rows, err := r.db.Query(`
+		SELECT `+smsCampaignColumns+` FROM sms_campaigns c
+		WHERE c.org_id = $1 AND ($2::text = '' OR c.status = $2::text)
+		ORDER BY c.created_at DESC LIMIT $3 OFFSET $4
+	`, orgID, status, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}
