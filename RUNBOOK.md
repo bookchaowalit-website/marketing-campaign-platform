@@ -52,7 +52,9 @@ docker run -d --name marketing-saas-db-empty -p 127.0.0.1:5432:5432 \
   -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=marketing_saas \
   postgres:15-alpine
 for i in $(seq 30); do docker exec marketing-saas-db-empty pg_isready -h 127.0.0.1 -U postgres && break; sleep 1; done
-make -C api-go migrate-up      # needs the golang-migrate CLI
+# only when that container answers: another Postgres on port 5432 must not be changed
+docker exec marketing-saas-db-empty pg_isready -h 127.0.0.1 -U postgres \
+  && make -C api-go migrate-up  # needs the golang-migrate CLI
 npm run dev:web                # one terminal
 npm run dev:go                 # another terminal
 ```
@@ -95,15 +97,18 @@ Known gaps, so nobody loses time on them:
    - The `.env` files do not set your shell. Set `DATABASE_URL` in the shell and
      check that it names the database you mean:
      `psql "${DATABASE_URL:?not set}" -c 'select current_database(), inet_server_addr()'`
-   - List the migrations that the previous tag does not have, one line each
-     (a migration has an up and a down file, so count only the up files):
-     `git diff --name-only --diff-filter=A <previous-tag> -- 'api-go/migrations/*.up.sql'`.
-     The number of lines is `N` below. Stop if one of them has no down file.
+   - Read the newest migration of the previous tag; its number is `TARGET` below
+     (for `016_...` it is `16`):
+     `git ls-tree -r --name-only <previous-tag> -- api-go/migrations | grep up.sql | sort | tail -1`
+   - Read what the database has: `(cd api-go && migrate -path migrations -database "$DATABASE_URL" version)`.
+     Go on only when that number is higher than `TARGET` and not marked `dirty`;
+     when it is the same or lower there is nothing to undo. Stop if a migration
+     between the two has no down file.
    - Back up to a new file and, only when that worked, undo them:
 
      ```bash
      (umask 077 && pg_dump -Fc -f ~/before-rollback-"$(date +%Y%m%d-%H%M%S)".dump "${DATABASE_URL:?not set}") \
-       && (cd api-go && migrate -path migrations -database "$DATABASE_URL" down "${N:?not set}")
+       && (cd api-go && migrate -path migrations -database "$DATABASE_URL" goto "${TARGET:?not set}")
      ```
 
    `make -C api-go migrate-down` reverts **all** migrations; do not use it on
