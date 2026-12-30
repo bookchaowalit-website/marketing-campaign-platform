@@ -48,6 +48,13 @@ export PATH="${PATH#"$folder/bin:"}"
 (cd "$folder/twice" && sha256sum --check --status ./*.sha256) || stop "the kept backup does not match its checksum"
 [ "$(ls -A "$folder/twice" | wc -l)" -eq 2 ] || stop "left behind: $(ls -A "$folder/twice")"
 
+# A backup that cannot take its name says so, and does not say the name is taken.
+mkdir -p "$folder/broken" "$folder/nomove"
+printf '#!/bin/sh\nexit 1\n' >"$folder/broken/mv"
+chmod +x "$folder/broken/mv"
+if answer=$(PATH="$folder/broken:$PATH" bash "$scripts/backup.sh" "$folder/nomove" 2>&1); then stop "reported success without a backup"; fi
+[[ $answer == *"could not write"* ]] || stop "wrong reason: $answer"
+
 PGDATABASE=$copy bash "$scripts/restore.sh" "$file"
 after=$(PGDATABASE=$copy bash "$scripts/row-counts.sh")
 [ "$before" = "$after" ] || { diff <(echo "$before") <(echo "$after") || true; stop "the row counts differ"; }

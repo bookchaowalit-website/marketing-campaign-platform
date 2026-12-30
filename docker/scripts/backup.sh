@@ -18,6 +18,13 @@ trap 'rm -f "$partial"' EXIT
 
 "${run[@]}" pg_dump --format=custom --no-owner --no-privileges -U "$PGUSER" -d "$PGDATABASE" >"$partial"
 "${run[@]}" pg_restore --list <"$partial" >/dev/null # a cut-off file has no readable list
-ln "$partial" "$folder/$name" || exists # ln never replaces a file that is there
+# mv -n never replaces a file that is there, also on a disk without hard links. It does not
+# always say so in its exit code, so the temporary file tells whether the name was taken.
+mv -n "$partial" "$folder/$name" || true
+if [ -e "$partial" ]; then
+  [ ! -e "$folder/$name" ] || exists
+  echo "backup: could not write $folder/$name" >&2
+  exit 1
+fi
 (cd "$folder" && sha256sum "$name" >"$name.sha256")
 echo "$folder/$name"
