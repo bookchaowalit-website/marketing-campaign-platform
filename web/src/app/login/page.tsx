@@ -1,5 +1,6 @@
 'use client'
 
+import { isAxiosError } from 'axios'
 import { useState } from 'react'
 import { useAuth } from '@/hooks/useAuth'
 import { Box, Card, CardContent, TextField, Button, Typography, Alert, Link } from '@mui/material'
@@ -20,7 +21,7 @@ export default function LoginPage() {
     try {
       await login(email, password)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Login failed')
+      setError((isAxiosError(err) && err.response?.data?.error) || 'Login failed')
     } finally {
       setIsLoading(false)
     }

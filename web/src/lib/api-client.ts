@@ -56,7 +56,8 @@ apiPython.interceptors.request.use((config) => {
 
 // Add response interceptor for error handling
 const handleApiError = (error: any) => {
-  if (error.response?.status === 401) {
+  // A 401 of the sign-in call means a wrong password: the login page shows it and stays open.
+  if (error.response?.status === 401 && error.config?.url !== '/v1/auth/login') {
     // Token expired or invalid - redirect to login
     if (typeof window !== 'undefined') {
       localStorage.removeItem('token');
