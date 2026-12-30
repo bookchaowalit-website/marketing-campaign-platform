@@ -6,6 +6,8 @@
 
 ## Build
 
+Needs Node.js 20.9 or newer (Next.js), Go, and Docker for the database.
+
 ```bash
 npm ci                 # root: installs concurrently (used by `npm run dev`)
 (cd web && npm ci)     # web app dependencies
@@ -49,11 +51,14 @@ npm ci && (cd web && npm ci)   # JS dependencies
 docker run -d --name marketing-saas-db-empty -p 127.0.0.1:5432:5432 \
   -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=marketing_saas \
   postgres:15-alpine
-until docker exec marketing-saas-db-empty pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done
+for i in $(seq 30); do docker exec marketing-saas-db-empty pg_isready -h 127.0.0.1 -U postgres && break; sleep 1; done
 make -C api-go migrate-up      # needs the golang-migrate CLI
 npm run dev:web                # one terminal
 npm run dev:go                 # another terminal
 ```
+
+If the database is not ready after 30 seconds, look at `docker logs marketing-saas-db-empty`;
+port 5432 may be in use by the other database (`npm run docker:down` stops it).
 
 Known gaps, so nobody loses time on them:
 
@@ -90,11 +95,14 @@ Known gaps, so nobody loses time on them:
    - The `.env` files do not set your shell. Set `DATABASE_URL` in the shell and
      check that it names the database you mean:
      `psql "${DATABASE_URL:?not set}" -c 'select current_database(), inet_server_addr()'`
-   - Back up and, only when that worked, undo the last migration:
+   - Count the migrations that the previous tag does not have
+     (`git diff --name-only <previous-tag> -- api-go/migrations`) and use that number
+     as `N` below. Stop if one of them has no down file.
+   - Back up to a new file and, only when that worked, undo them:
 
      ```bash
-     (umask 077 && pg_dump -Fc "${DATABASE_URL:?not set}" > ~/before-rollback.dump) \
-       && (cd api-go && migrate -path migrations -database "$DATABASE_URL" down 1)
+     (umask 077 && pg_dump -Fc -f ~/before-rollback-"$(date +%Y%m%d-%H%M%S)".dump "${DATABASE_URL:?not set}") \
+       && (cd api-go && migrate -path migrations -database "$DATABASE_URL" down "${N:?not set}")
      ```
 
    `make -C api-go migrate-down` reverts **all** migrations; do not use it on
