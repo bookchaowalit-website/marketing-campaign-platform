@@ -5,9 +5,10 @@ import (
 	"errors"
 	"fmt"
 
-	pb "github.com/bookmarketing/marketing-saas/api-go/pkg/grpc"
 	"github.com/bookmarketing/marketing-saas/api-go/internal/application/service"
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/listen"
+	pb "github.com/bookmarketing/marketing-saas/api-go/pkg/grpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/reflection"
@@ -38,7 +39,7 @@ func NewGRPCServer(authService *service.AuthService, campaignService *service.Ca
 
 // Start starts the gRPC server
 func (s *GRPCServer) Start(port string) error {
-	lis, err := net.Listen("tcp", fmt.Sprintf(":%s", port))
+	lis, err := net.Listen("tcp", listen.Address(port))
 	if err != nil {
 		return fmt.Errorf("failed to listen: %v", err)
 	}
@@ -57,7 +58,7 @@ func (s *GRPCServer) newServer() *grpc.Server {
 	pb.RegisterCampaignServiceServer(grpcServer, s)
 	pb.RegisterABTestServiceServer(grpcServer, s)
 	pb.RegisterAnalyticsServiceServer(grpcServer, s)
-	
+
 	reflection.Register(grpcServer)
 
 	return grpcServer

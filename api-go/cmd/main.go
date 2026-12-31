@@ -47,7 +47,8 @@ func main() {
 	go func() {
 		log.Printf("Starting gRPC server on port %s", grpcPort)
 		if err := grpcServer.Start(grpcPort); err != nil {
-			log.Printf("gRPC server error: %v", err)
+			// Without it the Python API cannot read campaigns, while /health would still say that all is well.
+			log.Fatalf("gRPC server error: %v", err)
 		}
 	}()
 
