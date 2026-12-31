@@ -198,6 +198,8 @@ After=$name-api-go.service $name-api-python.service
 WorkingDirectory=$base/current
 Environment=NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=$web_port HOSTNAME=127.0.0.1
 ExecStart=$node $base/current/server.js
+# How Next.js ends when it is told to stop.
+SuccessExitStatus=143
 MemoryMax=512M
 $limits
 
