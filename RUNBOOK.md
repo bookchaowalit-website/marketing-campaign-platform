@@ -149,7 +149,7 @@ docker/native.sh install        # build this commit, back up, switch, start; goe
 docker/native.sh status
 docker/native.sh admin you@example.com
 docker/native.sh backup         # a timer does it every night at 01:50
-docker/native.sh check-backup   # restores the newest backup into a scratch database and compares
+docker/native.sh check-backup   # restores the newest backup into a scratch database and compares the row counts
 ```
 
 - Site: `http://127.0.0.1:3400`. From another machine: `ssh -N -L 3400:127.0.0.1:3400 <machine>`, then the same address.

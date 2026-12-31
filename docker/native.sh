@@ -21,7 +21,7 @@ usage: docker/native.sh <command>
   logs [service]   db, api-go, api-python or web (default: all)
   admin <email>    give an account that signed up the admin role
   backup           write a backup now (a timer does it every night)
-  check-backup     restore the newest backup into a scratch database and compare the rows
+  check-backup     restore the newest backup into a scratch database and compare the row counts
   counts           rows in every table
   stop | start     the data stays
 install needs go, npm, node 22+, python 3.11 and the PostgreSQL 16 server programs. Elsewhere than on
@@ -32,12 +32,15 @@ stop() { echo "native: $*" >&2; exit 1; }
 
 # The database password stays in files only this user can read, never in an argument.
 database() {
-  export PGHOST=127.0.0.1 PGPORT=$db_port PGUSER=campaign PGDATABASE=${PGDATABASE:-campaign} PG_EXEC=""
+  export PGHOST=127.0.0.1 PGPORT=$db_port PGUSER=campaign PGDATABASE=campaign PG_EXEC=""
   export PGPASSFILE=$settings/pgpass PATH="$base/postgres/pginstall/bin:$PATH"
 }
 
 healthy() { curl -fsS -o /dev/null --max-time 5 "http://127.0.0.1:$1" 2>/dev/null; }
 all_healthy() {
+  # An answer alone could come from another program on the same port.
+  local service
+  for service in "${services[@]}"; do systemctl --user is-active --quiet "$service" || return 1; done
   healthy "$go_port/health" && healthy "$python_port/health" && healthy "$web_port/api/health"
 }
 wait_until_healthy() {
@@ -245,17 +248,16 @@ backup() {
 
 check_backup() {
   database
-  local newest scratch=campaign_check scripts=$1
+  local newest scratch=campaign_check_$$ scripts=$1
   newest=$(find "$base/backups" -maxdepth 1 -name 'campaign-*.dump' | sort | tail -n 1)
   [ -n "$newest" ] || stop "there is no backup yet"
-  dropdb --if-exists "$scratch"
   createdb -T template0 "$scratch"
-  PGDATABASE=$scratch bash "$scripts/restore.sh" "$newest"
+  PGDATABASE=$scratch bash "$scripts/restore.sh" "$newest" || { dropdb "$scratch"; stop "the backup could not be restored"; }
   local kept now result=0
   kept=$(PGDATABASE=$scratch bash "$scripts/row-counts.sh")
   now=$(bash "$scripts/row-counts.sh")
   dropdb "$scratch"
-  if [ "$kept" = "$now" ]; then echo "same rows in $(wc -l <<<"$now") tables"; else
+  if [ "$kept" = "$now" ]; then echo "same number of rows in $(wc -l <<<"$now") tables"; else
     echo "rows differ (changes since the backup, or a problem):"
     diff <(echo "$kept") <(echo "$now") || true
     result=1
