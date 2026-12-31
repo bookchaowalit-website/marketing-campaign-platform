@@ -144,6 +144,7 @@ for use on that machine only. Everything listens on `127.0.0.1`. The programs ge
 shop provider, so this installation cannot send anything to anyone, and people cannot open links in it.
 
 ```bash
+loginctl enable-linger          # once: the services keep running after you log out
 docker/native.sh install        # build this commit, back up, switch, start; goes back if it does not start
 docker/native.sh status
 docker/native.sh admin you@example.com

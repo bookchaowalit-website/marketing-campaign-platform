@@ -6,8 +6,8 @@
 # installation cannot send anything to anyone.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-base=${PLATFORM_HOME:-$HOME/.local/share/marketing-platform}
-settings=${PLATFORM_SETTINGS:-$HOME/.config/marketing-platform}
+base=$HOME/.local/share/marketing-platform
+settings=$HOME/.config/marketing-platform
 units=$HOME/.config/systemd/user
 name=marketing-platform
 web_port=3400 go_port=18180 grpc_port=18190 python_port=18181 db_port=15432
@@ -97,7 +97,7 @@ build() { # <release folder>
   PYTHON=$work/venv/bin/python bash "$root/api-python/scripts/generate_grpc.sh"
   cp -R "$root/api-python/app" "$work/api-python/"
   echo "build: web"
-  (cd "$root/web" && "${NPM:-npm}" ci --no-audit --no-fund --silent && NEXT_TELEMETRY_DISABLED=1 \
+  (cd "$root/web" && PATH="$(dirname "$(command -v "${NODE:-node}")"):$PATH" && "${NPM:-npm}" ci --no-audit --no-fund --silent && NEXT_TELEMETRY_DISABLED=1 \
     NEXT_PUBLIC_API_GO_URL=http://127.0.0.1:$go_port NEXT_PUBLIC_API_PYTHON_URL=http://127.0.0.1:$python_port \
     "${NPM:-npm}" run build >"$work/web-build.log" 2>&1) || stop "the web build failed; see $work/web-build.log"
   cp -R "$root/web/.next/standalone/." "$work/web/"
@@ -157,12 +157,13 @@ WorkingDirectory=$base/current
 Environment=PATH=$base/postgres/pginstall/bin:/usr/bin:/bin
 Environment=PGHOST=127.0.0.1 PGPORT=$db_port PGUSER=campaign PGDATABASE=campaign PGPASSFILE=$settings/pgpass
 Environment=MIGRATIONS_DIR=$base/current/migrations
-Environment=GIN_MODE=release LISTEN_HOST=127.0.0.1 PORT=$go_port GRPC_PORT=$grpc_port
+Environment=GIN_MODE=release
 Environment=DATABASE_URL=$address FRONTEND_URL=http://127.0.0.1:$web_port
 $no_providers
 EnvironmentFile=$settings/app.env
 ExecStartPre=/bin/sh $base/current/scripts/migrate.sh
-ExecStart=$base/current/api
+# Given here and not as a setting, so that app.env cannot open the ports to other machines.
+ExecStart=/usr/bin/env LISTEN_HOST=127.0.0.1 PORT=$go_port GRPC_PORT=$grpc_port $base/current/api
 MemoryMax=512M
 $limits
 
@@ -262,6 +263,13 @@ check_backup() {
   return $result
 }
 
+# Every step is joined by && because set -e does not work inside a condition.
+switch_to() { # <release folder>
+  ln -sfn "$1" "$base/current" && make_units &&
+    systemctl --user enable --quiet "${services[@]}" "$name-backup.timer" &&
+    systemctl --user start "$name-backup.timer" && restart && wait_until_healthy
+}
+
 restart() { systemctl --user restart "$name-api-go" "$name-api-python" "$name-web"; }
 
 install() {
@@ -270,6 +278,9 @@ install() {
   [ -z "$(git -C "$root" status --porcelain --untracked-files=no)" ] || stop "there are changes that are not committed"
   version=$(git -C "$root" rev-parse --short=12 HEAD)
   target=$base/releases/$version
+  case $HOME in *[[:space:]]*) stop "the home folder has a space in its name; systemd would cut the paths there" ;; esac
+  [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ] ||
+    stop "services of this user end at logout, and so would the nightly backup. Run once: loginctl enable-linger"
   if [ ! -e "$base/current" ]; then
     for port in $web_port $go_port $grpc_port $python_port $db_port; do
       if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then stop "port $port is in use"; fi
@@ -280,22 +291,19 @@ install() {
   [ -d "$target" ] || build "$target"
   cp "$here/native.sh" "$target/scripts/native.sh"
   previous=$(readlink "$base/current" || true)
-  if [ -n "$previous" ]; then backup "$here/scripts"; fi
-  ln -sfn "$target" "$base/current"
+  # The database first: it may have been stopped, and the backup needs it.
   make_units
-  systemctl --user enable --quiet "${services[@]}" "$name-backup.timer"
-  systemctl --user start "$name-db" "$name-backup.timer"
+  systemctl --user start "$name-db"
+  if [ -n "$previous" ]; then backup "$here/scripts"; fi
   database
   [ "$(PGDATABASE=postgres psql -X -A -t -c "SELECT count(*) FROM pg_database WHERE datname = 'campaign'")" = 1 ] ||
     createdb -T template0 campaign
-  if restart && wait_until_healthy; then
+  if switch_to "$target"; then
     echo "running: http://127.0.0.1:$web_port (version $version)"
     return
   fi
   if [ -z "$previous" ] || [ "$previous" = "$target" ]; then stop "it did not start; see: docker/native.sh logs"; fi
-  ln -sfn "$previous" "$base/current"
-  restart || true
-  wait_until_healthy || stop "version $version did not start, and neither did the one before; see: docker/native.sh logs"
+  switch_to "$previous" || stop "version $version did not start, and neither did the one before; see: docker/native.sh logs"
   stop "version $version did not start; the version before runs again"
 }
 
