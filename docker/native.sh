@@ -32,11 +32,12 @@ stop() { echo "native: $*" >&2; exit 1; }
 
 # The database password stays in files only this user can read, never in an argument.
 database() {
+  unset PGPASSWORD PGSERVICE PGOPTIONS PGHOSTADDR # left over from work on another database
   export PGHOST=127.0.0.1 PGPORT=$db_port PGUSER=campaign PGDATABASE=campaign PG_EXEC=""
   export PGPASSFILE=$settings/pgpass PATH="$base/postgres/pginstall/bin:$PATH"
 }
 
-healthy() { curl -fsS -o /dev/null --max-time 5 "http://127.0.0.1:$1" 2>/dev/null; }
+healthy() { curl -fsS --noproxy '*' -o /dev/null --max-time 5 "http://127.0.0.1:$1" 2>/dev/null; }
 all_healthy() {
   # An answer alone could come from another program on the same port.
   local service
@@ -62,6 +63,8 @@ make_database() {
     local bin=${POSTGRES_BIN:-}
     [ -n "$bin" ] || bin=$(dirname "$(command -v initdb || true)")
     [ -x "$bin/initdb" ] || stop "no PostgreSQL server programs; set POSTGRES_BIN"
+    # Only a folder that holds PostgreSQL alone is copied, never all of /usr.
+    case $(readlink -f "$bin/..") in / | /usr | /usr/local) stop "$bin is shared with other programs; set POSTGRES_BIN to the PostgreSQL folder, such as /usr/lib/postgresql/16/bin" ;; esac
     # A copy: the original may live in a cache that is cleaned. Its libraries sit two folders up.
     rm -rf "$base/postgres.new"
     mkdir -p "$base/postgres.new"
@@ -252,11 +255,14 @@ check_backup() {
   newest=$(find "$base/backups" -maxdepth 1 -name 'campaign-*.dump' | sort | tail -n 1)
   [ -n "$newest" ] || stop "there is no backup yet"
   createdb -T template0 "$scratch"
-  PGDATABASE=$scratch bash "$scripts/restore.sh" "$newest" || { dropdb "$scratch"; stop "the backup could not be restored"; }
+  # shellcheck disable=SC2064 # the name is wanted as it is now
+  trap "dropdb --if-exists $scratch" EXIT
+  PGDATABASE=$scratch bash "$scripts/restore.sh" "$newest" || stop "the backup could not be restored"
   local kept now result=0
   kept=$(PGDATABASE=$scratch bash "$scripts/row-counts.sh")
   now=$(bash "$scripts/row-counts.sh")
   dropdb "$scratch"
+  trap - EXIT
   if [ "$kept" = "$now" ]; then echo "same number of rows in $(wc -l <<<"$now") tables"; else
     echo "rows differ (changes since the backup, or a problem):"
     diff <(echo "$kept") <(echo "$now") || true
@@ -288,7 +294,13 @@ install() {
       if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then stop "port $port is in use"; fi
     done
   fi
+  case $(readlink -f "$(command -v "${NODE:-node}")") in
+    "") stop "no node; set NODE" ;;
+    *[[:space:]]*) stop "the folder of node has a space in its name; systemd would cut the path there" ;;
+  esac
   make_settings
+  exec 9>"$base/run/install.lock"
+  flock -n 9 || stop "another install is running"
   make_database
   [ -d "$target" ] || build "$target"
   cp "$here/native.sh" "$target/scripts/native.sh"
