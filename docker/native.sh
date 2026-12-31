@@ -24,7 +24,7 @@ usage: docker/native.sh <command>
   check-backup     restore the newest backup into a scratch database and compare the row counts
   counts           rows in every table
   stop | start     the data stays
-install needs go, npm, node 22+, python 3.11 and the PostgreSQL 16 server programs. Elsewhere than on
+install needs go (the version in api-go/go.mod), npm, node 22+, python 3.11 and the PostgreSQL 16 server programs. Elsewhere than on
 PATH: GO, NPM, NODE, PYTHON, and POSTGRES_BIN for the folder with initdb.
 TEXT
 }
@@ -32,7 +32,7 @@ stop() { echo "native: $*" >&2; exit 1; }
 
 # The database password stays in files only this user can read, never in an argument.
 database() {
-  unset PGPASSWORD PGSERVICE PGOPTIONS PGHOSTADDR # left over from work on another database
+  unset "${!PG@}" # left over from work on another database
   export PGHOST=127.0.0.1 PGPORT=$db_port PGUSER=campaign PGDATABASE=campaign PG_EXEC=""
   export PGPASSFILE=$settings/pgpass PATH="$base/postgres/pginstall/bin:$PATH"
 }
@@ -283,7 +283,7 @@ restart() { systemctl --user restart "$name-api-go" "$name-api-python" "$name-we
 install() {
   local root version target previous="" port
   root=$(dirname "$here")
-  [ -z "$(git -C "$root" status --porcelain --untracked-files=no)" ] || stop "there are changes that are not committed"
+  [ -z "$(git -C "$root" status --porcelain)" ] || stop "there are files or changes that are not committed"
   version=$(git -C "$root" rev-parse --short=12 HEAD)
   target=$base/releases/$version
   case $HOME in *[[:space:]]*) stop "the home folder has a space in its name; systemd would cut the paths there" ;; esac
@@ -298,9 +298,10 @@ install() {
     "") stop "no node; set NODE" ;;
     *[[:space:]]*) stop "the folder of node has a space in its name; systemd would cut the path there" ;;
   esac
-  make_settings
+  mkdir -p "$base/run"
   exec 9>"$base/run/install.lock"
   flock -n 9 || stop "another install is running"
+  make_settings
   make_database
   [ -d "$target" ] || build "$target"
   cp "$here/native.sh" "$target/scripts/native.sh"
