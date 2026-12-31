@@ -54,7 +54,6 @@ start_native() {
   (umask 077 && printf '%s' "$database_password" >"$work/pw")
   clean initdb -D "$work/pg" -U campaign --pwfile="$work/pw" -A scram-sha-256 -E UTF8 >"$work/initdb.log"
   clean pg_ctl -D "$work/pg" -w -l "$work/postgres.log" -o "-p $db_port -k $work -c listen_addresses=127.0.0.1" start >/dev/null
-  pg_started=1
   export PGHOST=127.0.0.1 PGPORT=$db_port PGUSER=campaign PGPASSWORD=$database_password
   createdb -T template0 campaign
   export PGDATABASE=campaign PG_EXEC=""
@@ -106,10 +105,11 @@ stop_native() {
   local pid
   for pid in ${pids[@]+"${pids[@]}"}; do kill "$pid" 2>/dev/null || true; done
   for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid" 2>/dev/null || true; done
-  [ -z "$pg_started" ] || pg_ctl -D "$work/pg" -w -m fast stop >/dev/null || keep_work=1
+  # The pid file is there from the first moment of a start, also when a signal cut that start short.
+  [ ! -f "$work/pg/postmaster.pid" ] || pg_ctl -D "$work/pg" -w -m fast stop >/dev/null || keep_work=1
   local log
   for log in api-go api-python web postgres initdb; do
-    [ ! -f "$work/$log.log" ] || cp "$work/$log.log" "$results/"
+    [ ! -f "$work/$log.log" ] || cp "$work/$log.log" "$results/" || keep_work=1
   done
 }
 
@@ -147,17 +147,16 @@ stop_compose() {
   [ -n "$compose_started" ] || return 0
   local command=(docker compose --env-file "$PROD_ENV_FILE" -f "$root/docker/docker-compose.prod.yml")
   "${command[@]}" logs --no-color >"$results/compose.log" 2>&1 || true
-  "${command[@]}" down --volumes >/dev/null 2>&1 || true # the volume of project campaign-e2e only
+  "${command[@]}" down --volumes >/dev/null 2>&1 || keep_work=1 # the volume of project campaign-e2e only
 }
 
 # The database and the built API of one run are over 100 MB, and /tmp is memory on some machines.
-# Kept only when PostgreSQL did not stop: it still writes there.
+# Kept when something did not stop (it still needs the folder) or a log could not be copied.
 remove_work() {
-  if [ -n "$keep_work" ]; then echo "e2e: PostgreSQL did not stop, left $work" >&2; else rm -rf -- "$work" || true; fi
+  if [ -n "$keep_work" ]; then echo "e2e: the clean-up did not finish, left $work" >&2; else rm -rf -- "$work" || true; fi
 }
 
 pids=()
-pg_started=""
 compose_started=""
 keep_work=""
 trap 'status=$?; stop_$mode; remove_work; echo "logs: $results"; exit $status' EXIT
