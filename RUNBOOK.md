@@ -137,6 +137,28 @@ real data.** That code does not check which organization a record belongs to, an
 Migrations are not undone: the old program then runs on the newer tables. If it cannot, restore the
 backup from before the update into an empty database. What was entered since then is lost.
 
+## Without Docker, for one machine
+
+`docker/native.sh` installs the platform as systemd user services on a Linux machine that has no Docker,
+for use on that machine only. Everything listens on `127.0.0.1`. The programs get no mail, SMS, ad or
+shop provider, so this installation cannot send anything to anyone, and people cannot open links in it.
+
+```bash
+docker/native.sh install        # build this commit, back up, switch, start; goes back if it does not start
+docker/native.sh status
+docker/native.sh admin you@example.com
+docker/native.sh backup         # a timer does it every night at 01:50
+docker/native.sh check-backup   # restores the newest backup into a scratch database and compares
+```
+
+- Site: `http://127.0.0.1:3400`. From another machine: `ssh -N -L 3400:127.0.0.1:3400 <machine>`, then the same address.
+- Data, versions and backups: `~/.local/share/marketing-platform`. Keys, made at the first install:
+  `~/.config/marketing-platform`, readable only by the user.
+- Update: `git pull`, then `install`. Older versions stay in `releases/`; remove them by hand. Migrations
+  are not undone when it goes back to the version before.
+- Backups older than two weeks are deleted. Copy the folder `backups/` to another machine.
+- Remove: `docker/native.sh stop`, then `systemctl --user disable` the `marketing-platform-*` units. The data stays.
+
 ## End-to-end tests
 
 ```bash

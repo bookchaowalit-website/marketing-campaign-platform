@@ -10,6 +10,7 @@ import (
 	"github.com/bookmarketing/marketing-saas/api-go/internal/application/service"
 	"github.com/bookmarketing/marketing-saas/api-go/internal/domain"
 	"github.com/bookmarketing/marketing-saas/api-go/internal/infrastructure/repository"
+	"github.com/bookmarketing/marketing-saas/api-go/internal/listen"
 	"github.com/gin-gonic/gin"
 )
 
@@ -67,7 +68,7 @@ func NewRouter(db *sql.DB) *Router {
 	shopeePartnerID := os.Getenv("SHOPEE_PARTNER_ID")
 	shopeePartnerKey := os.Getenv("SHOPEE_PARTNER_KEY")
 	shopeeRedirectURL := os.Getenv("SHOPEE_REDIRECT_URL")
-	
+
 	tiktokAppID := os.Getenv("TIKTOK_APP_ID")
 	tiktokAppSecret := os.Getenv("TIKTOK_APP_SECRET")
 	tiktokRedirectURL := os.Getenv("TIKTOK_REDIRECT_URL")
@@ -75,13 +76,13 @@ func NewRouter(db *sql.DB) *Router {
 	// Initialize services
 	campaignService := service.NewCampaignService(campaignRepo)
 	dashboardService := service.NewDashboardService(dashboardRepo)
-	
+
 	// Initialize email service (supports SendGrid, SES, or stub)
 	emailService, err := service.NewEmailService(frontendURL)
 	if err != nil {
 		log.Fatalf("Failed to initialize email service: %v", err)
 	}
-	
+
 	// Initialize social publishing service
 	fbAppID := os.Getenv("FACEBOOK_APP_ID")
 	fbAppSecret := os.Getenv("FACEBOOK_APP_SECRET")
@@ -124,16 +125,16 @@ func NewRouter(db *sql.DB) *Router {
 	} else {
 		log.Println("Social publishing service disabled (set FACEBOOK_APP_ID and FACEBOOK_APP_SECRET to enable)")
 	}
-	
+
 	authService := service.NewAuthService(userRepo, refreshTokenRepo, passwordResetRepo, emailVerificationRepo, emailService, jwtSecret, frontendURL)
 	abTestService := service.NewABTestService(abTestRepo)
 	affiliateService := service.NewAffiliateService(affiliateRepo, affiliateLinkRepo, referralRepo, commissionRepo, affiliateSettingsRepo)
-	
+
 	// External affiliate service
 	extAffiliateService := service.NewExternalAffiliateService(
 		extAccountRepo, extProductRepo, extOrderRepo, extEarningsRepo, extSyncLogRepo,
 	)
-	
+
 	// Register platform integrations
 	if shopeePartnerID != "" && shopeePartnerKey != "" {
 		shopeeIntegration := service.NewShopeeIntegration(
@@ -142,7 +143,7 @@ func NewRouter(db *sql.DB) *Router {
 		)
 		extAffiliateService.RegisterIntegration(domain.PlatformShopee, shopeeIntegration)
 	}
-	
+
 	if tiktokAppID != "" && tiktokAppSecret != "" {
 		tiktokIntegration := service.NewTikTokIntegration(
 			tiktokAppID, tiktokAppSecret, tiktokRedirectURL,
@@ -160,7 +161,7 @@ func NewRouter(db *sql.DB) *Router {
 	abTestHandler := NewABTestHandler(abTestService)
 	affiliateHandler := NewAffiliateHandler(affiliateService)
 	extAffiliateHandler := NewExternalAffiliateHandler(extAffiliateService, oauthStates)
-	
+
 	// Initialize unified campaign handler
 	unifiedCampaignRepo := repository.NewUnifiedCampaignRepository(db)
 	campaignApprovals := service.NewCampaignApprovalService(db)
@@ -176,7 +177,7 @@ func NewRouter(db *sql.DB) *Router {
 	campaignApprovalHandler := NewCampaignApprovalHandler(campaignApprovals)
 	unifiedCampaignSvc := service.NewUnifiedCampaignService(unifiedCampaignRepo, campaignApprovals)
 	unifiedCampaignHandler := NewUnifiedCampaignHandler(unifiedCampaignSvc)
-	
+
 	// Initialize social handler (only if social service is available)
 	var socialHandler *SocialHandler
 	if socialPublishService != nil {
@@ -392,10 +393,10 @@ func NewRouter(db *sql.DB) *Router {
 				integrations.GET("/accounts/:id/orders", extAffiliateHandler.GetOrders)
 				integrations.GET("/accounts/:id/logs", extAffiliateHandler.GetSyncLogs)
 				integrations.POST("/accounts/:id/link", extAffiliateHandler.GenerateAffiliateLink)
-				
+
 				// Unified dashboard
 				integrations.GET("/dashboard", extAffiliateHandler.GetUnifiedDashboard)
-				
+
 				// OAuth endpoints
 				integrations.GET("/oauth/:platform", extAffiliateHandler.GetOAuthURL)
 				integrations.GET("/oauth/:platform/callback", extAffiliateHandler.HandleOAuthCallback)
@@ -456,7 +457,7 @@ func NewRouter(db *sql.DB) *Router {
 					socialPub.POST("/connect", socialHandler.ConnectAccount)
 					socialPub.GET("/accounts", socialHandler.GetAccounts)
 					socialPub.POST("/accounts/:id/disconnect", socialHandler.DisconnectAccount)
-					
+
 					socialPub.GET("/posts", socialHandler.GetPosts)
 					socialPub.GET("/posts/scheduled", socialHandler.GetScheduledPosts)
 					socialPub.POST("/posts", socialHandler.CreatePost)
@@ -580,7 +581,7 @@ func (r *Router) Run(port string) error {
 			port = "8080"
 		}
 	}
-	return r.engine.Run(":" + port)
+	return r.engine.Run(listen.Address(port))
 }
 
 // AuthService returns the service that checks tokens and memberships, so the
