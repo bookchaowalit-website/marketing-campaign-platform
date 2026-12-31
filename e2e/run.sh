@@ -25,7 +25,7 @@ wait_for() { # <name> <url>
     if curl -fsS -o /dev/null --max-time 5 "$2" 2>/dev/null; then echo "$1 answers"; return; fi
     sleep 1
   done
-  stop "$1 did not answer at $2; logs: $work"
+  stop "$1 did not answer at $2; logs: $results"
 }
 
 database_password=$(openssl rand -hex 32)
@@ -106,9 +106,9 @@ stop_native() {
   local pid
   for pid in ${pids[@]+"${pids[@]}"}; do kill "$pid" 2>/dev/null || true; done
   for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid" 2>/dev/null || true; done
-  [ -z "$pg_started" ] || pg_ctl -D "$work/pg" -w -m fast stop >/dev/null || true
+  [ -z "$pg_started" ] || pg_ctl -D "$work/pg" -w -m fast stop >/dev/null || keep_work=1
   local log
-  for log in api-go api-python web postgres; do
+  for log in api-go api-python web postgres initdb; do
     [ ! -f "$work/$log.log" ] || cp "$work/$log.log" "$results/"
   done
 }
@@ -150,10 +150,17 @@ stop_compose() {
   "${command[@]}" down --volumes >/dev/null 2>&1 || true # the volume of project campaign-e2e only
 }
 
+# The database and the built API of one run are over 100 MB, and /tmp is memory on some machines.
+# Kept only when PostgreSQL did not stop: it still writes there.
+remove_work() {
+  if [ -n "$keep_work" ]; then echo "e2e: PostgreSQL did not stop, left $work" >&2; else rm -rf -- "$work" || true; fi
+}
+
 pids=()
 pg_started=""
 compose_started=""
-trap 'status=$?; stop_$mode; echo "logs: $results"; exit $status' EXIT
+keep_work=""
+trap 'status=$?; stop_$mode; remove_work; echo "logs: $results"; exit $status' EXIT
 trap 'exit 130' INT TERM
 
 "start_$mode"
